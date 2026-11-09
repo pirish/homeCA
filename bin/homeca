@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# HomeCA Main Entrypoint (Bash CLI & Interactive TUI Dispatcher)
+
+set -euo pipefail
+
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${BIN_DIR}/.." && pwd)"
+
+# Source library modules
+# shellcheck source=../lib/bash/common.sh
+source "${REPO_ROOT}/lib/bash/common.sh"
+# shellcheck source=../lib/bash/config.sh
+source "${REPO_ROOT}/lib/bash/config.sh"
+# shellcheck source=../lib/bash/root.sh
+source "${REPO_ROOT}/lib/bash/root.sh"
+# shellcheck source=../lib/bash/intermediate.sh
+source "${REPO_ROOT}/lib/bash/intermediate.sh"
+
+if [[ -f "${REPO_ROOT}/lib/bash/cert.sh" ]]; then
+  # shellcheck source=../lib/bash/cert.sh
+  source "${REPO_ROOT}/lib/bash/cert.sh"
+fi
+if [[ -f "${REPO_ROOT}/lib/bash/renew.sh" ]]; then
+  # shellcheck source=../lib/bash/renew.sh
+  source "${REPO_ROOT}/lib/bash/renew.sh"
+fi
+if [[ -f "${REPO_ROOT}/lib/bash/ui.sh" ]]; then
+  # shellcheck source=../lib/bash/ui.sh
+  source "${REPO_ROOT}/lib/bash/ui.sh"
+fi
+
+homeca_usage() {
+  cat <<'EOF'
+Usage: homeca [global-options] <command> [subcommand] [flags]
+
+Global Options:
+  --dir <path>              Workspace directory (default: $HOMECA_DIR or ./ca-workspace)
+  --non-interactive         Fail fast on missing flags without prompting
+  --no-gum                  Disable gum and use native terminal prompts in TUI/interactive mode
+  --passphrase-file <path>  Path to CA private key passphrase file
+  --json                    Emit JSON output for list/status commands
+  --tui                     Launch interactive Terminal UI
+  -h, --help                Show this help message
+
+Commands:
+  root init                 Initialize workspace and Root CA
+  root sign-intermediate    Sign an Intermediate CSR using Root CA (air-gapped workflow)
+  root crl                  Generate Root CA Certificate Revocation List
+
+  intermediate init         Create a parallel or series Intermediate Signing CA
+  intermediate import-cert  Import a signed Intermediate CA certificate (air-gapped workflow)
+  intermediate list         List all Intermediate CAs
+
+  cert create               Issue an end-entity leaf certificate (with optional --full-chain / --pkcs12)
+  cert export-chain         Export full certificate chain and/or PKCS#12 bundle for an existing cert
+  cert renew                Renew an existing certificate preserving subject, SANs, and profile
+  cert revoke               Revoke an issued certificate and update Intermediate CRL
+  cert list                 List issued certificates across Intermediate CAs
+
+  renew status              Inspect certificate inventory and expiration status
+  tui / ui                  Launch interactive Terminal User Interface
+EOF
+}
+
+# Parse global options
+ARGS=()
+LAUNCH_TUI=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dir)
+      export HOMECA_DIR="${2:-}"
+      shift 2
+      ;;
+    --non-interactive)
+      export HOMECA_NON_INTERACTIVE=1
+      shift
+      ;;
+    --no-gum)
+      export HOMECA_NO_GUM=1
+      shift
+      ;;
+    --passphrase-file)
+      export HOMECA_PASSPHRASE_FILE="${2:-}"
+      shift 2
+      ;;
+    --json)
+      export HOMECA_OUTPUT_JSON=1
+      shift
+      ;;
+    --tui)
+      LAUNCH_TUI=1
+      shift
+      ;;
+    -h|--help)
+      homeca_usage
+      exit 0
+      ;;
+    *)
+      ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ "${LAUNCH_TUI}" == "1" ]] || [[ ${#ARGS[@]} -eq 0 ]]; then
+  if declare -F homeca_tui_main >/dev/null 2>&1; then
+    homeca_tui_main
+    exit 0
+  else
+    homeca_usage
+    exit 0
+  fi
+fi
+
+CMD="${ARGS[0]}"
+SUBCMD="${ARGS[1]:-}"
+
+case "${CMD}" in
+  tui|ui)
+    if declare -F homeca_tui_main >/dev/null 2>&1; then
+      homeca_tui_main
+    else
+      homeca_die "${EXIT_INVALID_ARGS}" "Interactive TUI module is not loaded"
+    fi
+    ;;
+  root)
+    case "${SUBCMD}" in
+      init)
+        root_init "${ARGS[@]:2}"
+        ;;
+      sign-intermediate)
+        root_sign_intermediate "${ARGS[@]:2}"
+        ;;
+      crl)
+        root_gen_crl "${ARGS[@]:2}"
+        ;;
+      *)
+        homeca_die "${EXIT_INVALID_ARGS}" "Unknown root subcommand '${SUBCMD}' (expected init, sign-intermediate, crl)"
+        ;;
+    esac
+    ;;
+  intermediate)
+    case "${SUBCMD}" in
+      init)
+        intermediate_init "${ARGS[@]:2}"
+        ;;
+      import-cert)
+        intermediate_import_cert "${ARGS[@]:2}"
+        ;;
+      list)
+        intermediate_list "${ARGS[@]:2}"
+        ;;
+      *)
+        homeca_die "${EXIT_INVALID_ARGS}" "Unknown intermediate subcommand '${SUBCMD}' (expected init, import-cert, list)"
+        ;;
+    esac
+    ;;
+  cert)
+    case "${SUBCMD}" in
+      create)
+        cert_create "${ARGS[@]:2}"
+        ;;
+      export-chain)
+        cert_export_chain "${ARGS[@]:2}"
+        ;;
+      renew)
+        cert_renew "${ARGS[@]:2}"
+        ;;
+      revoke)
+        cert_revoke "${ARGS[@]:2}"
+        ;;
+      list)
+        cert_list "${ARGS[@]:2}"
+        ;;
+      *)
+        homeca_die "${EXIT_INVALID_ARGS}" "Unknown cert subcommand '${SUBCMD}' (expected create, export-chain, renew, revoke, list)"
+        ;;
+    esac
+    ;;
+  renew)
+    case "${SUBCMD}" in
+      status|list|"")
+        if [[ -n "${SUBCMD}" ]]; then
+          renew_status "${ARGS[@]:2}"
+        else
+          renew_status
+        fi
+        ;;
+      *)
+        homeca_die "${EXIT_INVALID_ARGS}" "Unknown renew subcommand '${SUBCMD}' (expected status)"
+        ;;
+    esac
+    ;;
+  *)
+    homeca_die "${EXIT_INVALID_ARGS}" "Unknown command '${CMD}'. Run 'homeca --help' for usage."
+    ;;
+esac

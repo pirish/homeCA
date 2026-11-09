@@ -1,0 +1,30 @@
+# Ensure project source directories are tracked even if ignored in global gitignore
+!lib/
+!lib/**
+!bin/
+!bin/**
+
+# HomeCA Workspace & Cryptographic Artifacts
+ca-workspace/
+*.key
+*.key.pem
+*.csr
+*.csr.pem
+*.crt.pem
+*.fullchain.pem
+*.fullchain-root.pem
+*.crl.pem
+*.p12
+*.pfx
+*.old
+*.attr
+
+# Temporary & OS files
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+*.log
+.vscode/
+.idea/
+/tmp/

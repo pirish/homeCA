@@ -1,0 +1,152 @@
+# Common utilities for HomeCA (PowerShell)
+$ErrorActionPreference = "Stop"
+
+$Script:HomeCaRootDir = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Script:HomeCaTemplatesDir = Join-Path $Script:HomeCaRootDir "templates"
+
+$Script:EXIT_OK = 0
+$Script:EXIT_CRYPTO_ERR = 1
+$Script:EXIT_INVALID_ARGS = 2
+$Script:EXIT_CONFLICT = 3
+$Script:EXIT_OFFLINE_KEY = 4
+
+function Get-HomeCaWorkspaceDir {
+    if ($env:HOMECA_DIR -and $env:HOMECA_DIR.Trim() -ne "") {
+        return $env:HOMECA_DIR
+    }
+    return (Join-Path (Get-Location).Path "ca-workspace")
+}
+
+function Test-HomeCaNonInteractive {
+    if ($env:HOMECA_NON_INTERACTIVE -eq "1" -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive) {
+        return $true
+    }
+    return $false
+}
+
+function Write-HomeCaInfo {
+    param([string]$Message)
+    if ($env:HOMECA_OUTPUT_JSON -ne "1") {
+        [Console]::Error.WriteLine("[INFO] $Message")
+    }
+}
+
+function Stop-HomeCaWithError {
+    param([int]$ExitCode, [string]$Message)
+    [Console]::Error.WriteLine("[ERROR] $Message")
+    exit $ExitCode
+}
+
+function Get-HomeCaUtcIso {
+    return (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+
+function Initialize-HomeCaWorkspaceRoot {
+    $ws = Get-HomeCaWorkspaceDir
+    if (-not (Test-Path $ws)) {
+        New-Item -ItemType Directory -Path $ws -Force | Out-Null
+    }
+    $invPath = Join-Path $ws "inventory.json"
+    if (-not (Test-Path $invPath)) {
+        $initInv = [ordered]@{
+            version = "1.0"
+            items   = @()
+        }
+        ($initInv | ConvertTo-Json -Depth 10) | Set-Content -Path $invPath -Encoding UTF8
+    }
+    $auditPath = Join-Path $ws "audit.jsonl"
+    if (-not (Test-Path $auditPath)) {
+        New-Item -ItemType File -Path $auditPath -Force | Out-Null
+    }
+}
+
+function Protect-HomeCaDirectory {
+    param([string]$Path)
+    if (-not (Test-Path $Path)) {
+        New-Item -ItemType Directory -Path $Path -Force | Out-Null
+    }
+    if ($IsLinux -or $IsMacOS) {
+        & chmod 0700 $Path 2>$null
+    }
+}
+
+function Protect-HomeCaKeyFile {
+    param([string]$Path)
+    if (Test-Path $Path) {
+        if ($IsLinux -or $IsMacOS) {
+            & chmod 0600 $Path 2>$null
+        }
+    }
+}
+
+function Write-HomeCaAuditLog {
+    param(
+        [string]$Action,
+        [string]$CaId,
+        [string]$Serial,
+        [string]$Subject,
+        [string]$Outcome,
+        [string]$Details
+    )
+    Initialize-HomeCaWorkspaceRoot
+    $ws = Get-HomeCaWorkspaceDir
+    $entry = [ordered]@{
+        timestamp = (Get-HomeCaUtcIso)
+        action    = $Action
+        ca_id     = $CaId
+        serial    = $Serial
+        subject   = $Subject
+        outcome   = $Outcome
+        details   = $Details
+    }
+    $line = $entry | ConvertTo-Json -Compress
+    Add-Content -Path (Join-Path $ws "audit.jsonl") -Value $line -Encoding UTF8
+}
+
+function New-HomeCaPrivateKey {
+    param(
+        [string]$KeyPath,
+        [string]$KeyType = "ecdsa-p256",
+        [bool]$NoEncrypt = $true,
+        [string]$PassphraseFile = $env:HOMECA_PASSPHRASE_FILE
+    )
+    $parentDir = Split-Path -Parent $KeyPath
+    Protect-HomeCaDirectory -Path $parentDir
+
+    $argsList = @("genpkey")
+    switch ($KeyType) {
+        "ecdsa-p384" { $argsList += @("-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-384") }
+        "ecdsa-p256" { $argsList += @("-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256") }
+        "rsa-4096"   { $argsList += @("-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:4096") }
+        "rsa-2048"   { $argsList += @("-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048") }
+        default      { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unsupported key type: $KeyType" }
+    }
+    if (-not $NoEncrypt) {
+        if ($PassphraseFile -and (Test-Path $PassphraseFile)) {
+            $argsList += @("-aes256", "-passout", "file:$PassphraseFile")
+        } else {
+            $argsList += @("-aes256", "-passout", "pass:homeca-default-pass")
+        }
+    }
+    $argsList += @("-out", $KeyPath)
+    & openssl @argsList 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_CRYPTO_ERR -Message "Failed to generate private key at $KeyPath"
+    }
+    Protect-HomeCaKeyFile -Path $KeyPath
+}
+
+function Get-HomeCaCertSerial {
+    param([string]$CertPath)
+    $out = & openssl x509 -in $CertPath -noout -serial
+    return ($out -replace "^serial=", "").Trim()
+}
+
+function Get-HomeCaCertDateIso {
+    param([string]$CertPath, [switch]$EndDate)
+    $flag = if ($EndDate) { "-enddate" } else { "-startdate" }
+    $out = & openssl x509 -in $CertPath -noout $flag
+    $raw = ($out -replace "^(notBefore|notAfter)=", "").Trim()
+    $dt = [DateTime]::Parse(($raw -replace " GMT$", "Z")).ToUniversalTime()
+    return $dt.ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
