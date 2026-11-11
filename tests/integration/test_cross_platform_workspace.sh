@@ -44,10 +44,20 @@ fi
 assert_file_exists "${REPO_ROOT}/bin/homeca.ps1" "PowerShell entrypoint bin/homeca.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Common.ps1" "PowerShell Common.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Config.ps1" "PowerShell Config.ps1 exists"
+assert_file_exists "${REPO_ROOT}/lib/ps1/Hardware.ps1" "PowerShell Hardware.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Root.ps1" "PowerShell Root.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Intermediate.ps1" "PowerShell Intermediate.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Cert.ps1" "PowerShell Cert.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Renew.ps1" "PowerShell Renew.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Ui.ps1" "PowerShell Ui.ps1 exists"
+
+# 4. Verify Feature 002 cross-platform schema extensions (intermediate export + root offload)
+export_dir="${TEST_TMPDIR}/cross-export"
+"${HOMECA_BIN}" --non-interactive intermediate export --name "int-shared" --out-dir "${export_dir}" --cert-manager
+assert_file_exists "${export_dir}/cert-manager-issuer.yaml" "Cross-platform intermediate export generates cert-manager-issuer.yaml"
+
+offline_dir="${TEST_TMPDIR}/cross-offline-root"
+"${HOMECA_BIN}" --non-interactive root offload --to "${offline_dir}"
+assert_eq "offline-media" "$(jq -r '.storage_mode' "${HOMECA_DIR}/root/ca-meta.json")" "root/ca-meta.json storage_mode conforms to Feature 002 schema"
 
 finish_tests

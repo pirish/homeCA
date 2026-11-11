@@ -18,6 +18,8 @@ ca-workspace/
 *.pfx
 *.old
 *.attr
+cert-manager-issuer.yaml
+*-issuer.yaml
 
 # Temporary & OS files
 .DS_Store

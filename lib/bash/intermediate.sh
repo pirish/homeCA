@@ -11,6 +11,9 @@ intermediate_init() {
   local days="1825"
   local key_type="ecdsa-p256"
   local offline_csr="0"
+  local offline_key=""
+  local hardware=""
+  local slot=""
   local no_encrypt="0"
   local force="0"
 
@@ -23,6 +26,9 @@ intermediate_init() {
       --days) days="${2:-}"; shift 2 ;;
       --key-type) key_type="${2:-}"; shift 2 ;;
       --offline-csr) offline_csr="1"; shift ;;
+      --offline-key) offline_key="${2:-}"; shift 2 ;;
+      --hardware) hardware="${2:-}"; shift 2 ;;
+      --slot) slot="${2:-}"; shift 2 ;;
       --no-encrypt) no_encrypt="1"; shift ;;
       --force) force="1"; shift ;;
       *) homeca_die "${EXIT_INVALID_ARGS}" "Unknown option for 'intermediate init': $1" ;;
@@ -78,8 +84,12 @@ intermediate_init() {
       if [[ ! -f "${root_dir}/certs/ca.crt.pem" ]]; then
         homeca_die "${EXIT_INVALID_ARGS}" "Root CA is not initialized"
       fi
-      if [[ ! -f "${root_dir}/private/ca.key.pem" ]]; then
-        homeca_die "${EXIT_OFFLINE_KEY}" "Root CA private key is offline (${root_dir}/private/ca.key.pem missing). Re-run with --offline-csr for two-step air-gapped signing."
+      local root_storage_mode="local"
+      if [[ -f "${root_dir}/ca-meta.json" ]]; then
+        root_storage_mode="$(jq -r '.storage_mode // "local"' "${root_dir}/ca-meta.json")"
+      fi
+      if [[ ! -f "${root_dir}/private/ca.key.pem" && -z "${offline_key}" && -z "${hardware}" && "${root_storage_mode}" != "yubikey" && "${root_storage_mode}" != "smartcard" ]]; then
+        homeca_die "${EXIT_OFFLINE_KEY}" "Root CA private key is offline (${root_dir}/private/ca.key.pem missing). Re-run with --offline-key <path> or --offline-csr."
       fi
     fi
   else
@@ -175,7 +185,11 @@ EOF
 
   # Direct signing by Root CA or upstream parent Intermediate CA
   if [[ "${parent}" == "root" ]]; then
-    root_sign_intermediate --csr "${csr_file}" --out "${crt_file}" --days "${days}" --pathlen "${pathlen}"
+    local sign_extra_args=()
+    [[ -n "${offline_key}" ]] && sign_extra_args+=(--offline-key "${offline_key}")
+    [[ -n "${hardware}" ]] && sign_extra_args+=(--hardware "${hardware}")
+    [[ -n "${slot}" ]] && sign_extra_args+=(--slot "${slot}")
+    root_sign_intermediate --csr "${csr_file}" --out "${crt_file}" --days "${days}" --pathlen "${pathlen}" "${sign_extra_args[@]}"
   else
     local parent_dir="${ws}/intermediates/${parent}"
     local parent_cn parent_org parent_country parent_no_encrypt
@@ -381,4 +395,177 @@ intermediate_list() {
     fi
     printf "%-18s %-12s %-16s %-8s %-12s %-22s %s\n" "${id}" "${topo}" "${pid}" "${plen}" "${status}" "${exp}" "${cn}"
   done
+}
+
+intermediate_export() {
+  local name=""
+  local out_dir=""
+  local exclude_root="0"
+  local encrypt_key="0"
+  local pkcs12="0"
+  local pkcs12_pass=""
+  local cert_manager="0"
+  local manifest_out=""
+  local issuer_kind="ClusterIssuer"
+  local issuer_name=""
+  local secret_name=""
+  local namespace=""
+  local force="0"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name) name="${2:-}"; shift 2 ;;
+      --out-dir) out_dir="${2:-}"; shift 2 ;;
+      --exclude-root) exclude_root="1"; shift ;;
+      --encrypt-key) encrypt_key="1"; shift ;;
+      --pkcs12|--pfx) pkcs12="1"; shift ;;
+      --pkcs12-pass) pkcs12_pass="${2:-}"; shift 2 ;;
+      --cert-manager) cert_manager="1"; shift ;;
+      --manifest-out) manifest_out="${2:-}"; cert_manager="1"; shift 2 ;;
+      --issuer-kind) issuer_kind="${2:-}"; shift 2 ;;
+      --issuer-name) issuer_name="${2:-}"; shift 2 ;;
+      --secret-name) secret_name="${2:-}"; shift 2 ;;
+      --namespace) namespace="${2:-}"; shift 2 ;;
+      --force) force="1"; shift ;;
+      *) homeca_die "${EXIT_INVALID_ARGS}" "Unknown option for 'intermediate export': $1" ;;
+    esac
+  done
+
+  if [[ -z "${name}" ]]; then
+    if homeca_is_non_interactive; then
+      homeca_die "${EXIT_INVALID_ARGS}" "Missing required flag --name for 'intermediate export'"
+    elif declare -F ui_choose_intermediate >/dev/null 2>&1; then
+      name="$(ui_choose_intermediate)"
+    else
+      homeca_die "${EXIT_INVALID_ARGS}" "Missing required flag --name for 'intermediate export'"
+    fi
+  fi
+
+  if [[ -z "${out_dir}" && -z "${manifest_out}" ]]; then
+    if homeca_is_non_interactive; then
+      homeca_die "${EXIT_INVALID_ARGS}" "Either --out-dir or --manifest-out is required for 'intermediate export'"
+    elif declare -F ui_input >/dev/null 2>&1; then
+      out_dir="$(ui_input "Output directory for exported Intermediate CA bundle" "./export-${name}")"
+    else
+      homeca_die "${EXIT_INVALID_ARGS}" "Either --out-dir or --manifest-out is required for 'intermediate export'"
+    fi
+  fi
+
+  if [[ "${issuer_kind}" != "ClusterIssuer" && "${issuer_kind}" != "Issuer" ]]; then
+    homeca_die "${EXIT_INVALID_ARGS}" "Invalid --issuer-kind '${issuer_kind}' (expected ClusterIssuer or Issuer)"
+  fi
+
+  local ws root_dir int_dir
+  ws="$(homeca_workspace_dir)"
+  root_dir="${ws}/root"
+  int_dir="${ws}/intermediates/${name}"
+
+  if [[ ! -f "${int_dir}/ca-meta.json" ]]; then
+    homeca_die "${EXIT_INVALID_ARGS}" "Intermediate CA '${name}' does not exist"
+  fi
+
+  local status subject serial
+  status="$(jq -r '.status' "${int_dir}/ca-meta.json")"
+  subject="$(jq -r '.subject' "${int_dir}/ca-meta.json")"
+  serial="$(jq -r '.serial // "NONE"' "${int_dir}/ca-meta.json")"
+
+  if [[ "${status}" != "Active" ]]; then
+    homeca_die "${EXIT_INVALID_ARGS}" "Intermediate CA '${name}' is not Active (status: ${status})"
+  fi
+
+  local src_crt="${int_dir}/certs/intermediate.crt.pem"
+  local src_key="${int_dir}/private/intermediate.key.pem"
+  local src_root_crt="${root_dir}/certs/ca.crt.pem"
+  local src_chain="${int_dir}/certs/root-chain.pem"
+  if [[ "${exclude_root}" == "1" ]]; then
+    src_chain="${int_dir}/certs/chain.pem"
+  fi
+
+  if [[ ! -f "${src_crt}" || ! -f "${src_key}" || ! -f "${src_chain}" || ! -f "${src_root_crt}" ]]; then
+    homeca_die "${EXIT_CRYPTO_ERR}" "Intermediate CA '${name}' is missing required certificate, key, or chain files"
+  fi
+
+  if [[ -z "${issuer_name}" ]]; then
+    issuer_name="${name}-ca-issuer"
+  fi
+  if [[ -z "${secret_name}" ]]; then
+    secret_name="${name}-ca-secret"
+  fi
+  if [[ -z "${namespace}" ]]; then
+    if [[ "${issuer_kind}" == "ClusterIssuer" ]]; then
+      namespace="cert-manager"
+    else
+      namespace="default"
+    fi
+  fi
+  if [[ "${cert_manager}" == "1" && -z "${manifest_out}" && -n "${out_dir}" ]]; then
+    manifest_out="${out_dir}/cert-manager-issuer.yaml"
+  fi
+
+  # Check conflict protection
+  if [[ "${force}" != "1" ]]; then
+    if [[ -n "${out_dir}" ]]; then
+      for target_file in \
+        "${out_dir}/intermediate.crt.pem" \
+        "${out_dir}/intermediate.key.pem" \
+        "${out_dir}/fullchain.pem" \
+        "${out_dir}/ca.crt.pem"; do
+        if [[ -f "${target_file}" ]]; then
+          homeca_die "${EXIT_CONFLICT}" "Export file already exists: ${target_file}. Use --force to overwrite."
+        fi
+      done
+      if [[ "${pkcs12}" == "1" && -f "${out_dir}/intermediate.p12" ]]; then
+        homeca_die "${EXIT_CONFLICT}" "Export file already exists: ${out_dir}/intermediate.p12. Use --force to overwrite."
+      fi
+    fi
+    if [[ -n "${manifest_out}" && -f "${manifest_out}" ]]; then
+      homeca_die "${EXIT_CONFLICT}" "Manifest file already exists: ${manifest_out}. Use --force to overwrite."
+    fi
+  fi
+
+  # Export directory bundle if --out-dir is specified
+  if [[ -n "${out_dir}" ]]; then
+    mkdir -p "${out_dir}"
+    cp "${src_crt}" "${out_dir}/intermediate.crt.pem"
+    cp "${src_chain}" "${out_dir}/fullchain.pem"
+    cp "${src_root_crt}" "${out_dir}/ca.crt.pem"
+    chmod 0644 "${out_dir}/intermediate.crt.pem" "${out_dir}/fullchain.pem" "${out_dir}/ca.crt.pem"
+
+    homeca_export_private_key "${src_key}" "${out_dir}/intermediate.key.pem" "${encrypt_key}"
+
+    if [[ "${pkcs12}" == "1" ]]; then
+      local tmp_unenc="${out_dir}/.tmp.key.pem"
+      homeca_export_private_key "${src_key}" "${tmp_unenc}" "0"
+      local old_umask
+      old_umask="$(umask)"
+      umask 077
+      openssl pkcs12 -export \
+        -inkey "${tmp_unenc}" \
+        -in "${src_crt}" \
+        -certfile "${src_chain}" \
+        -passout "pass:${pkcs12_pass}" \
+        -out "${out_dir}/intermediate.p12" >/dev/null 2>&1 \
+        || { rm -f "${tmp_unenc}"; umask "${old_umask}"; homeca_die "${EXIT_CRYPTO_ERR}" "Failed to export PKCS#12 archive for '${name}'"; }
+      rm -f "${tmp_unenc}"
+      umask "${old_umask}"
+      homeca_secure_key_file "${out_dir}/intermediate.p12"
+    fi
+    homeca_log_info "Exported Intermediate CA '${name}' issuer bundle to ${out_dir}"
+  fi
+
+  # Render cert-manager YAML manifest if requested
+  if [[ "${cert_manager}" == "1" && -n "${manifest_out}" ]]; then
+    render_cert_manager_manifest \
+      "${secret_name}" \
+      "${namespace}" \
+      "${issuer_kind}" \
+      "${issuer_name}" \
+      "${src_chain}" \
+      "${src_key}" \
+      "${src_root_crt}" \
+      "${manifest_out}"
+    homeca_log_info "Exported cert-manager ${issuer_kind} manifest to ${manifest_out}"
+  fi
+
+  homeca_audit_log "intermediate.export" "${name}" "${serial}" "${subject}" "success" "Exported Intermediate CA '${name}' (out_dir:${out_dir:-none}, cert_manager:${cert_manager}, manifest:${manifest_out:-none})"
 }

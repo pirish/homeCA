@@ -66,7 +66,10 @@ ui_choose_native() {
   done
   printf "Select [1-%d]: " "${#options[@]}" >&2
   local sel=""
-  IFS= read -r sel || true
+  if ! IFS= read -r sel; then
+    printf "Exit"
+    return 0
+  fi
   if [[ -z "${sel}" || ! "${sel}" =~ ^[0-9]+$ ]]; then
     sel=1
   fi
@@ -129,7 +132,9 @@ homeca_tui_main() {
       "Export Full Certificate Chain" \
       "View Certificate Inventory & Renewal Status" \
       "Renew an Existing Certificate" \
-      "Exit")" || break
+      "Exit" \
+      "Export Intermediate CA for External Issuer / cert-manager" \
+      "Manage Offline Root CA & Hardware Tokens")" || break
 
     case "${action}" in
       "Initialize Root CA")
@@ -139,6 +144,39 @@ homeca_tui_main() {
         country="$(ui_input "Country (2-letter code)" "US")"
         root_init --cn "${cn}" --org "${org}" --country "${country}" --no-encrypt
         ;;
+      "Manage Offline Root CA & Hardware Tokens")
+        local hw_op
+        hw_op="$(ui_choose "Select Offline Root CA / Hardware Token Action" \
+          "Check YubiKey / Smart Card Host Readiness" \
+          "Offload Root CA Key to External Storage" \
+          "Restore Root CA Key from External Storage" \
+          "Import Root CA Key onto YubiKey / Smart Card")"
+        case "${hw_op}" in
+          "Check YubiKey / Smart Card Host Readiness")
+            root_hardware_check --provider auto || true
+            ;;
+          "Offload Root CA Key to External Storage")
+            local target_dir
+            target_dir="$(ui_input "Target Offline Storage Directory" "/mnt/usb/homeca-root")"
+            root_offload --to "${target_dir}" --force
+            ;;
+          "Restore Root CA Key from External Storage")
+            local src_dir
+            src_dir="$(ui_input "Source Offline Storage Directory (leave blank to use recorded path)" "")"
+            if [[ -n "${src_dir}" ]]; then
+              root_restore --from "${src_dir}"
+            else
+              root_restore
+            fi
+            ;;
+          "Import Root CA Key onto YubiKey / Smart Card")
+            local provider slot
+            provider="$(ui_choose "Select Hardware Token Provider" "yubikey" "smartcard")"
+            slot="$(ui_input "Hardware Slot / PKCS#11 Key ID" "9c")"
+            root_import_to_hardware --provider "${provider}" --slot "${slot}"
+            ;;
+        esac
+        ;;
       "Create Intermediate Signing CA (Parallel or Series)")
         local name cn parent pathlen
         name="$(ui_input "Intermediate CA Identifier Slug" "int-homelab")"
@@ -146,6 +184,18 @@ homeca_tui_main() {
         parent="$(ui_input "Parent Authority ('root' for parallel, or upstream intermediate slug for series)" "root")"
         pathlen="$(ui_input "Basic Constraints pathlen (0 for leaf-signing only, >=1 for series parent)" "0")"
         intermediate_init --name "${name}" --cn "${cn}" --parent "${parent}" --pathlen "${pathlen}" --no-encrypt
+        ;;
+      "Export Intermediate CA for External Issuer / cert-manager")
+        local ca_slug out_dir gen_cm issuer_kind namespace
+        ca_slug="$(ui_choose_intermediate)"
+        out_dir="$(ui_input "Export Output Directory" "./export-${ca_slug}")"
+        if ui_confirm "Generate Kubernetes cert-manager YAML manifest?"; then
+          issuer_kind="$(ui_choose "Select cert-manager Issuer Kind" "ClusterIssuer" "Issuer")"
+          namespace="$(ui_input "Kubernetes Secret Namespace" "cert-manager")"
+          intermediate_export --name "${ca_slug}" --out-dir "${out_dir}" --cert-manager --issuer-kind "${issuer_kind}" --namespace "${namespace}" --force
+        else
+          intermediate_export --name "${ca_slug}" --out-dir "${out_dir}" --force
+        fi
         ;;
       "Issue Leaf Certificate (with optional Full-Chain / PKCS#12)")
         local ca_slug cn sans profile

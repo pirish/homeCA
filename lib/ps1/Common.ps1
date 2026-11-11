@@ -9,6 +9,7 @@ $Script:EXIT_CRYPTO_ERR = 1
 $Script:EXIT_INVALID_ARGS = 2
 $Script:EXIT_CONFLICT = 3
 $Script:EXIT_OFFLINE_KEY = 4
+$Script:EXIT_HARDWARE_UNAVAILABLE = 5
 
 function Get-HomeCaWorkspaceDir {
     if ($env:HOMECA_DIR -and $env:HOMECA_DIR.Trim() -ne "") {
@@ -123,9 +124,9 @@ function New-HomeCaPrivateKey {
     }
     if (-not $NoEncrypt) {
         if ($PassphraseFile -and (Test-Path $PassphraseFile)) {
-            $argsList += @("-aes256", "-passout", "file:$PassphraseFile")
+            $argsList += @("-aes256", "-pass", "file:$PassphraseFile")
         } else {
-            $argsList += @("-aes256", "-passout", "pass:homeca-default-pass")
+            $argsList += @("-aes256", "-pass", "pass:homeca-default-pass")
         }
     }
     $argsList += @("-out", $KeyPath)
@@ -149,4 +150,74 @@ function Get-HomeCaCertDateIso {
     $raw = ($out -replace "^(notBefore|notAfter)=", "").Trim()
     $dt = [DateTime]::Parse(($raw -replace " GMT$", "Z")).ToUniversalTime()
     return $dt.ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+
+function ConvertTo-HomeCaBase64 {
+    param([string]$FilePath)
+    if (-not (Test-Path $FilePath)) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_CRYPTO_ERR -Message "Cannot base64-encode missing file: $FilePath"
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+    return [Convert]::ToBase64String($bytes)
+}
+
+function Test-HomeCaKeyMatchesCert {
+    param(
+        [string]$KeyPath,
+        [string]$CertPath,
+        [string]$PassphraseFile = $env:HOMECA_PASSPHRASE_FILE
+    )
+    if (-not (Test-Path $KeyPath) -or -not (Test-Path $CertPath)) {
+        return $false
+    }
+    $rawKey = Get-Content -Path $KeyPath -Raw
+    $keyArgs = @("pkey", "-in", $KeyPath, "-pubout")
+    if ($rawKey -match "ENCRYPTED") {
+        if ($PassphraseFile -and (Test-Path $PassphraseFile)) {
+            $keyArgs += @("-passin", "file:$PassphraseFile")
+        } else {
+            $keyArgs += @("-passin", "pass:homeca-default-pass")
+        }
+    }
+    $keyPub = (& openssl @keyArgs 2>$null) -join "`n"
+    $certPub = (& openssl x509 -in $CertPath -noout -pubkey 2>$null) -join "`n"
+    return (-not [string]::IsNullOrWhiteSpace($keyPub) -and ($keyPub.Trim() -eq $certPub.Trim()))
+}
+
+function Export-HomeCaPrivateKeyFile {
+    param(
+        [string]$SourceKey,
+        [string]$DestinationKey,
+        [bool]$EncryptKey = $false,
+        [string]$PassphraseFile = $env:HOMECA_PASSPHRASE_FILE
+    )
+    if (-not (Test-Path $SourceKey)) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_CRYPTO_ERR -Message "Source private key not found: $SourceKey"
+    }
+    $parentDir = Split-Path -Parent $DestinationKey
+    if (-not (Test-Path $parentDir)) {
+        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    }
+    $rawKey = Get-Content -Path $SourceKey -Raw
+    $pkeyArgs = @("pkey", "-in", $SourceKey)
+    if ($rawKey -match "ENCRYPTED") {
+        if ($PassphraseFile -and (Test-Path $PassphraseFile)) {
+            $pkeyArgs += @("-passin", "file:$PassphraseFile")
+        } else {
+            $pkeyArgs += @("-passin", "pass:homeca-default-pass")
+        }
+    }
+    if ($EncryptKey) {
+        if ($PassphraseFile -and (Test-Path $PassphraseFile)) {
+            $pkeyArgs += @("-aes256", "-passout", "file:$PassphraseFile")
+        } else {
+            $pkeyArgs += @("-aes256", "-passout", "pass:homeca-default-pass")
+        }
+    }
+    $pkeyArgs += @("-out", $DestinationKey)
+    & openssl @pkeyArgs 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_CRYPTO_ERR -Message "Failed to export private key to $DestinationKey"
+    }
+    Protect-HomeCaKeyFile -Path $DestinationKey
 }

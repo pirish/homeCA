@@ -148,3 +148,66 @@ render_leaf_ext() {
     -e "s|__SAN_LIST__|${san_list}|g" \
     "${tpl}" > "${out_file}"
 }
+
+render_cert_manager_manifest() {
+  local secret_name="$1"
+  local secret_namespace="$2"
+  local issuer_kind="$3"
+  local issuer_name="$4"
+  local tls_crt_file="$5"
+  local tls_key_file="$6"
+  local ca_crt_file="$7"
+  local out_file="$8"
+  local pass_file="${9:-${HOMECA_PASSPHRASE_FILE:-}}"
+
+  if [[ "${issuer_kind}" != "ClusterIssuer" && "${issuer_kind}" != "Issuer" ]]; then
+    homeca_die "${EXIT_INVALID_ARGS}" "Invalid --issuer-kind '${issuer_kind}' (expected ClusterIssuer or Issuer)"
+  fi
+
+  local tpl="${HOMECA_TEMPLATES_DIR}/cert-manager-issuer.yaml.tpl"
+  if [[ ! -f "${tpl}" ]]; then
+    homeca_die "${EXIT_CRYPTO_ERR}" "Missing template: ${tpl}"
+  fi
+
+  local tls_crt_b64 ca_crt_b64 tls_key_b64
+  tls_crt_b64="$(homeca_base64_encode "${tls_crt_file}")"
+  ca_crt_b64="$(homeca_base64_encode "${ca_crt_file}")"
+
+  # Ensure tls.key in Kubernetes Secret is always unencrypted PEM
+  local unenc_key_pem
+  unenc_key_pem="$(homeca_read_private_key_pem "${tls_key_file}" "${pass_file}")" \
+    || homeca_die "${EXIT_CRYPTO_ERR}" "Failed to read private key for cert-manager Secret: ${tls_key_file}"
+  tls_key_b64="$(printf "%s\n" "${unenc_key_pem}" | base64 | tr -d '\r\n')"
+
+  mkdir -p "$(dirname "${out_file}")"
+  local old_umask
+  old_umask="$(umask)"
+  umask 077
+
+  if [[ "${issuer_kind}" == "Issuer" ]]; then
+    sed \
+      -e "s|__SECRET_NAME__|${secret_name}|g" \
+      -e "s|__SECRET_NAMESPACE__|${secret_namespace}|g" \
+      -e "s|__TLS_CRT_B64__|${tls_crt_b64}|g" \
+      -e "s|__TLS_KEY_B64__|${tls_key_b64}|g" \
+      -e "s|__CA_CRT_B64__|${ca_crt_b64}|g" \
+      -e "s|__ISSUER_KIND__|${issuer_kind}|g" \
+      -e "s|__ISSUER_NAME__|${issuer_name}|g" \
+      -e "s|__ISSUER_NAMESPACE_LINE__|  namespace: ${secret_namespace}\n|g" \
+      "${tpl}" > "${out_file}"
+  else
+    sed \
+      -e "s|__SECRET_NAME__|${secret_name}|g" \
+      -e "s|__SECRET_NAMESPACE__|${secret_namespace}|g" \
+      -e "s|__TLS_CRT_B64__|${tls_crt_b64}|g" \
+      -e "s|__TLS_KEY_B64__|${tls_key_b64}|g" \
+      -e "s|__CA_CRT_B64__|${ca_crt_b64}|g" \
+      -e "s|__ISSUER_KIND__|${issuer_kind}|g" \
+      -e "s|__ISSUER_NAME__|${issuer_name}|g" \
+      -e "s|__ISSUER_NAMESPACE_LINE__||g" \
+      "${tpl}" > "${out_file}"
+  fi
+
+  umask "${old_umask}"
+  homeca_secure_key_file "${out_file}"
+}

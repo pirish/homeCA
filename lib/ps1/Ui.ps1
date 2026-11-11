@@ -46,7 +46,9 @@ function Start-HomeCaTui {
         Write-Host "=================================================="
         $choice = Select-HomeCaOption -Header "Choose an operation" -Options @(
             "Initialize Root CA",
+            "Manage Offline Root CA & Hardware Tokens",
             "Create Intermediate Signing CA",
+            "Export Intermediate CA for External Issuer / cert-manager",
             "Issue Leaf Certificate",
             "Export Full Certificate Chain",
             "View Certificate Inventory & Renewal Status",
@@ -60,12 +62,49 @@ function Start-HomeCaTui {
                 $country = Read-HomeCaInput -PromptText "Country" -DefaultValue "US"
                 Initialize-HomeCaRoot -RemainingArgs @("--cn", $cn, "--org", $org, "--country", $country, "--no-encrypt")
             }
+            "Manage Offline Root CA & Hardware Tokens" {
+                $hwOp = Select-HomeCaOption -Header "Select Offline Root CA / Hardware Action" -Options @(
+                    "Check YubiKey / Smart Card Host Readiness",
+                    "Offload Root CA Key to External Storage",
+                    "Restore Root CA Key from External Storage",
+                    "Import Root CA Key onto YubiKey / Smart Card"
+                )
+                switch ($hwOp) {
+                    "Check YubiKey / Smart Card Host Readiness" { Test-HomeCaHardware -RemainingArgs @("--provider", "auto") }
+                    "Offload Root CA Key to External Storage" {
+                        $toDir = Read-HomeCaInput -PromptText "Target Offline Storage Directory" -DefaultValue "./offline-root"
+                        Invoke-HomeCaRootOffload -RemainingArgs @("--to", $toDir, "--force")
+                    }
+                    "Restore Root CA Key from External Storage" {
+                        $fromDir = Read-HomeCaInput -PromptText "Source Offline Directory" -DefaultValue ""
+                        if ($fromDir) { Restore-HomeCaRootKey -RemainingArgs @("--from", $fromDir) } else { Restore-HomeCaRootKey -RemainingArgs @() }
+                    }
+                    "Import Root CA Key onto YubiKey / Smart Card" {
+                        $prov = Select-HomeCaOption -Header "Provider" -Options @("yubikey", "smartcard")
+                        $slot = Read-HomeCaInput -PromptText "Slot" -DefaultValue "9c"
+                        Import-HomeCaRootToHardware -RemainingArgs @("--provider", $prov, "--slot", $slot)
+                    }
+                }
+            }
             "Create Intermediate Signing CA" {
                 $name = Read-HomeCaInput -PromptText "Intermediate CA Slug" -DefaultValue "int-homelab"
                 $cn = Read-HomeCaInput -PromptText "Intermediate CA Common Name" -DefaultValue "HomeCA $name Authority"
                 $parent = Read-HomeCaInput -PromptText "Parent ('root' or upstream intermediate slug)" -DefaultValue "root"
                 $pathlen = Read-HomeCaInput -PromptText "Pathlen (0 for leaf-only, >=1 for series parent)" -DefaultValue "0"
                 Initialize-HomeCaIntermediate -RemainingArgs @("--name", $name, "--cn", $cn, "--parent", $parent, "--pathlen", $pathlen, "--no-encrypt")
+            }
+            "Export Intermediate CA for External Issuer / cert-manager" {
+                $name = Read-HomeCaInput -PromptText "Intermediate CA Slug" -DefaultValue "int-homelab"
+                $outDir = Read-HomeCaInput -PromptText "Export Output Directory" -DefaultValue "./export-$name"
+                $cmChoice = Select-HomeCaOption -Header "Export Mode" -Options @("Bundle + cert-manager ClusterIssuer", "Bundle + cert-manager Issuer", "Bundle Only")
+                if ($cmChoice -eq "Bundle + cert-manager ClusterIssuer") {
+                    Export-HomeCaIntermediate -RemainingArgs @("--name", $name, "--out-dir", $outDir, "--cert-manager", "--issuer-kind", "ClusterIssuer", "--force")
+                } elseif ($cmChoice -eq "Bundle + cert-manager Issuer") {
+                    $ns = Read-HomeCaInput -PromptText "Kubernetes Namespace" -DefaultValue "default"
+                    Export-HomeCaIntermediate -RemainingArgs @("--name", $name, "--out-dir", $outDir, "--cert-manager", "--issuer-kind", "Issuer", "--namespace", $ns, "--force")
+                } else {
+                    Export-HomeCaIntermediate -RemainingArgs @("--name", $name, "--out-dir", $outDir, "--force")
+                }
             }
             "Issue Leaf Certificate" {
                 $ca = Read-HomeCaInput -PromptText "Issuing Intermediate CA Slug" -DefaultValue "int-homelab"

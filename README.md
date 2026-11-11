@@ -8,8 +8,12 @@ HomeCA is a cross-platform scripting toolkit (`bash` and `powershell`) that elim
 - **Parallel & Series Intermediate CAs**:
   - **Parallel Intermediates**: Create multiple independent Intermediate CAs directly under the Root CA (e.g., `int-homelab`, `int-iot`, `int-vpn`) with `pathlen:0` by default.
   - **Series (Chained) Intermediates**: Create multi-tier subordinate Intermediate CAs (`--parent <upstream-slug>`) under a parent Intermediate CA configured with `--pathlen 1` (or higher).
-- **Offline / Air-Gapped Root CA Support**: Supports both direct local signing and a two-step air-gapped CSR workflow (`--offline-csr` → `root sign-intermediate` → `intermediate import-cert`).
-- **Single-Step Full-Chain & PKCS#12 Export**: Issue `server`, `client`, or `both` leaf certificates with DNS and IP Subject Alternative Names (SANs), and export ordered `fullchain.pem`, `fullchain-root.pem`, and `.p12`/`.pfx` bundles during creation or on demand.
+- **Offline / Air-Gapped Root CA & Hardware Token Support**:
+  - **Removable Media Offload (`root offload` / `root restore` / `--offline-key`)**: Move the Root CA private key and portable CA state to an external USB/removable drive, remove the private key from the local workspace, and sign new Intermediate CAs transiently via `--offline-key` without leaving key residue behind.
+  - **Smart Card & YubiKey Support (`root hardware-check` / `root init --hardware` / `root import-to-hardware`)**: Store and use the Root CA private key on a YubiKey PIV slot (`yubico-piv-tool` / `ykman`) or PKCS#11 Smart Card (`pkcs11-tool` / OpenSC) when host libraries are installed.
+  - **Two-Step Air-Gapped CSR Workflow**: Generate an Intermediate CSR (`--offline-csr`), sign on an air-gapped host (`root sign-intermediate`), and import (`intermediate import-cert`).
+- **Intermediate CA Issuer Bundle & Kubernetes `cert-manager` Export**: Export an active Intermediate Signing CA (`intermediate.crt.pem`, unencrypted `0600` `intermediate.key.pem`, Root-included `fullchain.pem`, `ca.crt.pem`, and optional `intermediate.p12`) plus a ready-to-apply Kubernetes `cert-manager` YAML manifest (`Secret` + `ClusterIssuer`/`Issuer`) in a single command.
+- **Single-Step Leaf Full-Chain & PKCS#12 Export**: Issue `server`, `client`, or `both` leaf certificates with DNS and IP Subject Alternative Names (SANs), and export ordered `fullchain.pem`, `fullchain-root.pem`, and `.p12`/`.pfx` bundles during creation or on demand.
 - **Renewal Tracking & Single-Command Renewal**: Tracks all issued certificates in `$HOMECA_DIR/inventory.json`, flags expiring certificates (`ExpiringSoon`), and renews certificates in a single command without re-entering subject or SAN attributes (rotating private keys by default or preserving keys via `--reuse-key`).
 - **Dual-Mode CLI & Interactive TUI**: Scriptable non-interactive CLI flags for automation plus an interactive Terminal User Interface (TUI) powered by [`gum`](https://github.com/charmbracelet/gum) when installed, with automatic fallback to native terminal menus when `gum` is absent.
 
@@ -65,7 +69,48 @@ export HOMECA_DIR="./ca-workspace"
 ./bin/homeca cert revoke --ca "int-k8s" --name "grafana.home.arpa" --reason "keyCompromise"
 ```
 
-### 4. Two-Step Air-Gapped Root CA Workflow
+### 4. Export Intermediate CA for External Issuers & Kubernetes `cert-manager`
+
+```bash
+# Export Intermediate CA signing bundle (intermediate.crt.pem, 0600 intermediate.key.pem,
+# Root-included fullchain.pem, ca.crt.pem) + Kubernetes cert-manager ClusterIssuer YAML manifest
+./bin/homeca intermediate export \
+  --name "int-k8s" \
+  --out-dir "./export-k8s-issuer" \
+  --cert-manager \
+  --issuer-kind "ClusterIssuer" \
+  --issuer-name "homelab-cluster-issuer" \
+  --secret-name "homelab-ca-secret" \
+  --namespace "cert-manager"
+
+# Apply to Kubernetes cluster
+kubectl apply -f ./export-k8s-issuer/cert-manager-issuer.yaml
+```
+
+### 5. Offline Root CA Storage, Removable Media & YubiKey / Smart Card
+
+```bash
+# Offload Root CA private key and portable state to an external USB / offline directory
+./bin/homeca root offload --to "/mnt/usb/homeca-offline-root"
+
+# Sign a new Intermediate CA directly from the mounted offline Root CA without restoring the key locally
+./bin/homeca intermediate init \
+  --name "int-dmz" \
+  --cn "HomeCA DMZ Signing CA" \
+  --offline-key "/mnt/usb/homeca-offline-root" \
+  --no-encrypt
+
+# Restore Root CA key to local workspace if needed
+./bin/homeca root restore --from "/mnt/usb/homeca-offline-root"
+
+# Check host readiness for YubiKey PIV / Smart Card PKCS#11 hardware tokens
+./bin/homeca root hardware-check --provider auto
+
+# Import Root CA key onto a YubiKey slot (9c) and remove the local file key
+./bin/homeca root import-to-hardware --provider yubikey --slot 9c --remove-local
+```
+
+### 6. Two-Step Air-Gapped Root CA Workflow
 
 ```bash
 # Step 1 (Active Host): Generate Intermediate key & CSR without needing Root CA private key
@@ -81,7 +126,7 @@ export HOMECA_DIR="./ca-workspace"
 ./bin/homeca intermediate import-cert --name "int-vpn" --cert "/tmp/int-vpn.crt.pem"
 ```
 
-### 5. Interactive Terminal UI (TUI)
+### 7. Interactive Terminal UI (TUI)
 
 ```bash
 # Launch interactive TUI (uses gum when available, or native prompts with --no-gum)
@@ -90,7 +135,7 @@ export HOMECA_DIR="./ca-workspace"
 ./bin/homeca --no-gum tui
 ```
 
-### 6. PowerShell Usage (Windows / Cross-Platform)
+### 8. PowerShell Usage (Windows / Cross-Platform)
 
 ```powershell
 ./bin/homeca.ps1 root init --cn "HomeCA Root Authority" --no-encrypt

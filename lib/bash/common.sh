@@ -10,6 +10,7 @@ EXIT_CRYPTO_ERR=1
 EXIT_INVALID_ARGS=2
 EXIT_CONFLICT=3
 EXIT_OFFLINE_KEY=4
+EXIT_HARDWARE_UNAVAILABLE=5
 
 homeca_workspace_dir() {
   printf "%s" "${HOMECA_DIR:-$(pwd)/ca-workspace}"
@@ -130,10 +131,10 @@ homeca_generate_private_key() {
   local enc_args=()
   if [[ "${no_encrypt}" != "1" ]]; then
     if [[ -n "${pass_file}" && -f "${pass_file}" ]]; then
-      enc_args=(-aes256 -passout "file:${pass_file}")
+      enc_args=(-aes256 -pass "file:${pass_file}")
     else
       # Default passphrase fallback if non-interactive without file
-      enc_args=(-aes256 -passout "pass:homeca-default-pass")
+      enc_args=(-aes256 -pass "pass:homeca-default-pass")
     fi
   fi
 
@@ -181,4 +182,91 @@ homeca_cert_not_after_iso() {
   local raw
   raw="$(openssl x509 -in "${cert_path}" -noout -enddate | cut -d= -f2)"
   homeca_date_to_iso_utc "${raw}"
+}
+
+homeca_base64_encode() {
+  local file_path="$1"
+  if [[ ! -f "${file_path}" ]]; then
+    homeca_die "${EXIT_CRYPTO_ERR}" "Cannot base64-encode missing file: ${file_path}"
+  fi
+  base64 < "${file_path}" | tr -d '\r\n'
+}
+
+homeca_read_private_key_pem() {
+  local key_path="$1"
+  local pass_file="${2:-${HOMECA_PASSPHRASE_FILE:-}}"
+
+  if [[ ! -f "${key_path}" ]]; then
+    return 1
+  fi
+
+  if grep -q "ENCRYPTED" "${key_path}" 2>/dev/null; then
+    if [[ -n "${pass_file}" && -f "${pass_file}" ]]; then
+      openssl pkey -in "${key_path}" -passin "file:${pass_file}" 2>/dev/null && return 0
+    fi
+    openssl pkey -in "${key_path}" -passin "pass:homeca-default-pass" 2>/dev/null && return 0
+    return 1
+  else
+    openssl pkey -in "${key_path}" 2>/dev/null && return 0
+    return 1
+  fi
+}
+
+homeca_verify_key_matches_cert() {
+  local key_path="$1"
+  local cert_path="$2"
+  local pass_file="${3:-${HOMECA_PASSPHRASE_FILE:-}}"
+
+  if [[ ! -f "${key_path}" || ! -f "${cert_path}" ]]; then
+    return 1
+  fi
+
+  local key_pub cert_pub
+  key_pub="$(homeca_read_private_key_pem "${key_path}" "${pass_file}" | openssl pkey -pubout 2>/dev/null || true)"
+  cert_pub="$(openssl x509 -in "${cert_path}" -noout -pubkey 2>/dev/null || true)"
+
+  if [[ -n "${key_pub}" && "${key_pub}" == "${cert_pub}" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+homeca_export_private_key() {
+  local src_key="$1"
+  local dst_key="$2"
+  local encrypt_key="${3:-0}"
+  local pass_file="${4:-${HOMECA_PASSPHRASE_FILE:-}}"
+
+  if [[ ! -f "${src_key}" ]]; then
+    homeca_die "${EXIT_CRYPTO_ERR}" "Source private key not found: ${src_key}"
+  fi
+
+  mkdir -p "$(dirname "${dst_key}")"
+  local old_umask
+  old_umask="$(umask)"
+  umask 077
+
+  local passin_args=()
+  if grep -q "ENCRYPTED" "${src_key}" 2>/dev/null; then
+    if [[ -n "${pass_file}" && -f "${pass_file}" ]]; then
+      passin_args=(-passin "file:${pass_file}")
+    else
+      passin_args=(-passin "pass:homeca-default-pass")
+    fi
+  fi
+
+  local passout_args=()
+  if [[ "${encrypt_key}" == "1" ]]; then
+    if [[ -n "${pass_file}" && -f "${pass_file}" ]]; then
+      passout_args=(-aes256 -passout "file:${pass_file}")
+    else
+      passout_args=(-aes256 -passout "pass:homeca-default-pass")
+    fi
+  fi
+
+  openssl pkey -in "${src_key}" "${passin_args[@]}" "${passout_args[@]}" -out "${dst_key}" >/dev/null 2>&1 \
+    || { umask "${old_umask}"; homeca_die "${EXIT_CRYPTO_ERR}" "Failed to export private key to ${dst_key}"; }
+
+  umask "${old_umask}"
+  homeca_secure_key_file "${dst_key}"
 }

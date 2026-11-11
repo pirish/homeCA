@@ -10,6 +10,9 @@ function Initialize-HomeCaIntermediate {
     $days = 1825
     $keyType = "ecdsa-p256"
     $offlineCsr = $false
+    $offlineKey = ""
+    $hardware = ""
+    $slot = ""
     $noEncrypt = $false
     $force = $false
 
@@ -22,6 +25,9 @@ function Initialize-HomeCaIntermediate {
             "--days"        { $days = [int]$RemainingArgs[++$i] }
             "--key-type"    { $keyType = $RemainingArgs[++$i] }
             "--offline-csr" { $offlineCsr = $true }
+            "--offline-key" { $offlineKey = $RemainingArgs[++$i] }
+            "--hardware"    { $hardware = $RemainingArgs[++$i] }
+            "--slot"        { $slot = $RemainingArgs[++$i] }
             "--no-encrypt"  { $noEncrypt = $true }
             "--force"       { $force = $true }
             default         { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown option for 'intermediate init': $($RemainingArgs[$i])" }
@@ -62,7 +68,8 @@ function Initialize-HomeCaIntermediate {
             if (-not (Test-Path (Join-Path $rootDir "certs/ca.crt.pem"))) {
                 Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Root CA is not initialized"
             }
-            if (-not (Test-Path (Join-Path $rootDir "private/ca.key.pem"))) {
+            $rootStorage = if ($rm -and $rm.storage_mode) { $rm.storage_mode } else { "local" }
+            if (-not (Test-Path (Join-Path $rootDir "private/ca.key.pem")) -and -not $offlineKey -and -not $hardware -and ($rootStorage -notin @("yubikey", "smartcard"))) {
                 Stop-HomeCaWithError -ExitCode $Script:EXIT_OFFLINE_KEY -Message "Root CA private key is offline"
             }
         }
@@ -143,7 +150,11 @@ function Initialize-HomeCaIntermediate {
     }
 
     if ($parent -eq "root") {
-        Sign-HomeCaIntermediateCsr -RemainingArgs @("--csr", $csrFile, "--out", $crtFile, "--days", $days.ToString(), "--pathlen", $pathlen)
+        $signArgs = @("--csr", $csrFile, "--out", $crtFile, "--days", $days.ToString(), "--pathlen", $pathlen)
+        if ($offlineKey) { $signArgs += @("--offline-key", $offlineKey) }
+        if ($hardware)   { $signArgs += @("--hardware", $hardware) }
+        if ($slot)       { $signArgs += @("--slot", $slot) }
+        Sign-HomeCaIntermediateCsr -RemainingArgs $signArgs
     } else {
         $pDir = Join-Path $ws "intermediates/$parent"
         $pMeta = Get-Content (Join-Path $pDir "ca-meta.json") -Raw | ConvertFrom-Json
@@ -299,4 +310,121 @@ function Get-HomeCaIntermediateList {
         $topo = if ($it.parent_type -eq "root") { "parallel" } else { "series" }
         Write-Output ("{0,-18} {1,-12} {2,-16} {3,-8} {4,-12} {5}" -f $it.id, $topo, $it.parent_id, $it.pathlen, $it.status, $it.common_name)
     }
+}
+
+function Export-HomeCaIntermediate {
+    param([string[]]$RemainingArgs)
+    $name = ""
+    $outDir = ""
+    $excludeRoot = $false
+    $encryptKey = $false
+    $pkcs12 = $false
+    $pkcs12Pass = ""
+    $certManager = $false
+    $manifestOut = ""
+    $issuerKind = "ClusterIssuer"
+    $issuerName = ""
+    $secretName = ""
+    $namespace = ""
+    $force = $false
+
+    for ($i = 0; $i -lt $RemainingArgs.Count; $i++) {
+        switch ($RemainingArgs[$i]) {
+            "--name"         { $name = $RemainingArgs[++$i] }
+            "--out-dir"      { $outDir = $RemainingArgs[++$i] }
+            "--exclude-root" { $excludeRoot = $true }
+            "--encrypt-key"  { $encryptKey = $true }
+            "--pkcs12"       { $pkcs12 = $true }
+            "--pfx"          { $pkcs12 = $true }
+            "--pkcs12-pass"  { $pkcs12Pass = $RemainingArgs[++$i] }
+            "--cert-manager" { $certManager = $true }
+            "--manifest-out" { $manifestOut = $RemainingArgs[++$i]; $certManager = $true }
+            "--issuer-kind"  { $issuerKind = $RemainingArgs[++$i] }
+            "--issuer-name"  { $issuerName = $RemainingArgs[++$i] }
+            "--secret-name"  { $secretName = $RemainingArgs[++$i] }
+            "--namespace"    { $namespace = $RemainingArgs[++$i] }
+            "--force"        { $force = $true }
+            default          { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown option for 'intermediate export': $($RemainingArgs[$i])" }
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($name)) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Missing required flag --name for 'intermediate export'"
+    }
+    if ([string]::IsNullOrWhiteSpace($outDir) -and [string]::IsNullOrWhiteSpace($manifestOut)) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Either --out-dir or --manifest-out is required for 'intermediate export'"
+    }
+    if ($issuerKind -ne "ClusterIssuer" -and $issuerKind -ne "Issuer") {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Invalid --issuer-kind '$issuerKind' (expected ClusterIssuer or Issuer)"
+    }
+
+    $ws = Get-HomeCaWorkspaceDir
+    $rootDir = Join-Path $ws "root"
+    $intDir = Join-Path $ws "intermediates/$name"
+    $metaPath = Join-Path $intDir "ca-meta.json"
+    if (-not (Test-Path $metaPath)) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Intermediate CA '$name' does not exist"
+    }
+    $meta = Get-Content $metaPath -Raw | ConvertFrom-Json
+    if ($meta.status -ne "Active") {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Intermediate CA '$name' is not Active"
+    }
+
+    $srcCrt = Join-Path $intDir "certs/intermediate.crt.pem"
+    $srcKey = Join-Path $intDir "private/intermediate.key.pem"
+    $srcRootCrt = Join-Path $rootDir "certs/ca.crt.pem"
+    $srcChain = if ($excludeRoot) { Join-Path $intDir "certs/chain.pem" } else { Join-Path $intDir "certs/root-chain.pem" }
+
+    if ([string]::IsNullOrWhiteSpace($issuerName)) { $issuerName = "$name-ca-issuer" }
+    if ([string]::IsNullOrWhiteSpace($secretName)) { $secretName = "$name-ca-secret" }
+    if ([string]::IsNullOrWhiteSpace($namespace)) {
+        $namespace = if ($issuerKind -eq "ClusterIssuer") { "cert-manager" } else { "default" }
+    }
+    if ($certManager -and [string]::IsNullOrWhiteSpace($manifestOut) -and -not [string]::IsNullOrWhiteSpace($outDir)) {
+        $manifestOut = Join-Path $outDir "cert-manager-issuer.yaml"
+    }
+
+    if (-not $force) {
+        if (-not [string]::IsNullOrWhiteSpace($outDir)) {
+            foreach ($f in @("intermediate.crt.pem", "intermediate.key.pem", "fullchain.pem", "ca.crt.pem")) {
+                $target = Join-Path $outDir $f
+                if (Test-Path $target) {
+                    Stop-HomeCaWithError -ExitCode $Script:EXIT_CONFLICT -Message "Export file already exists: $target. Use --force to overwrite."
+                }
+            }
+            if ($pkcs12 -and (Test-Path (Join-Path $outDir "intermediate.p12"))) {
+                Stop-HomeCaWithError -ExitCode $Script:EXIT_CONFLICT -Message "Export file already exists: $(Join-Path $outDir 'intermediate.p12')."
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($manifestOut) -and (Test-Path $manifestOut)) {
+            Stop-HomeCaWithError -ExitCode $Script:EXIT_CONFLICT -Message "Manifest file already exists: $manifestOut. Use --force to overwrite."
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($outDir)) {
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+        Copy-Item -Path $srcCrt -Destination (Join-Path $outDir "intermediate.crt.pem") -Force
+        Copy-Item -Path $srcChain -Destination (Join-Path $outDir "fullchain.pem") -Force
+        Copy-Item -Path $srcRootCrt -Destination (Join-Path $outDir "ca.crt.pem") -Force
+        Export-HomeCaPrivateKeyFile -SourceKey $srcKey -DestinationKey (Join-Path $outDir "intermediate.key.pem") -EncryptKey $encryptKey
+
+        if ($pkcs12) {
+            $tmpKey = Join-Path $outDir ".tmp.key.pem"
+            Export-HomeCaPrivateKeyFile -SourceKey $srcKey -DestinationKey $tmpKey -EncryptKey $false
+            $p12Path = Join-Path $outDir "intermediate.p12"
+            & openssl pkcs12 -export -inkey $tmpKey -in $srcCrt -certfile $srcChain -passout "pass:$pkcs12Pass" -out $p12Path 2>$null
+            $code = $LASTEXITCODE
+            Remove-Item -Path $tmpKey -Force -ErrorAction SilentlyContinue
+            if ($code -ne 0) {
+                Stop-HomeCaWithError -ExitCode $Script:EXIT_CRYPTO_ERR -Message "Failed to export PKCS#12 archive for '$name'"
+            }
+            Protect-HomeCaKeyFile -Path $p12Path
+        }
+    }
+
+    if ($certManager -and -not [string]::IsNullOrWhiteSpace($manifestOut)) {
+        Write-HomeCaCertManagerManifest -SecretName $secretName -SecretNamespace $namespace -IssuerKind $issuerKind -IssuerName $issuerName -TlsCrtFile $srcChain -TlsKeyFile $srcKey -CaCrtFile $srcRootCrt -OutFile $manifestOut
+    }
+
+    Write-HomeCaAuditLog -Action "intermediate.export" -CaId $name -Serial $meta.serial -Subject $meta.subject -Outcome "success" -Details "Exported Intermediate CA '$name' (out_dir:$outDir, cert_manager:$certManager)"
 }

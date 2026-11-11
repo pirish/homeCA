@@ -11,6 +11,10 @@ REPO_ROOT="$(cd "${BIN_DIR}/.." && pwd)"
 source "${REPO_ROOT}/lib/bash/common.sh"
 # shellcheck source=../lib/bash/config.sh
 source "${REPO_ROOT}/lib/bash/config.sh"
+if [[ -f "${REPO_ROOT}/lib/bash/hardware.sh" ]]; then
+  # shellcheck source=../lib/bash/hardware.sh
+  source "${REPO_ROOT}/lib/bash/hardware.sh"
+fi
 # shellcheck source=../lib/bash/root.sh
 source "${REPO_ROOT}/lib/bash/root.sh"
 # shellcheck source=../lib/bash/intermediate.sh
@@ -43,12 +47,17 @@ Global Options:
   -h, --help                Show this help message
 
 Commands:
-  root init                 Initialize workspace and Root CA
-  root sign-intermediate    Sign an Intermediate CSR using Root CA (air-gapped workflow)
+  root init                 Initialize workspace and Root CA (local or --hardware <yubikey|smartcard>)
+  root offload              Move Root CA private key and portable state to external offline storage
+  root restore              Restore Root CA private key from external offline storage
+  root hardware-check       Check host libraries/tools for YubiKey PIV and Smart Card PKCS#11 support
+  root import-to-hardware   Import Root CA private key onto a YubiKey or Smart Card slot
+  root sign-intermediate    Sign an Intermediate CSR using Root CA (local, --offline-key, or hardware)
   root crl                  Generate Root CA Certificate Revocation List
 
   intermediate init         Create a parallel or series Intermediate Signing CA
   intermediate import-cert  Import a signed Intermediate CA certificate (air-gapped workflow)
+  intermediate export       Export Intermediate CA signing bundle and/or cert-manager YAML manifest
   intermediate list         List all Intermediate CAs
 
   cert create               Issue an end-entity leaf certificate (with optional --full-chain / --pkcs12)
@@ -129,6 +138,18 @@ case "${CMD}" in
       init)
         root_init "${ARGS[@]:2}"
         ;;
+      offload)
+        root_offload "${ARGS[@]:2}"
+        ;;
+      restore)
+        root_restore "${ARGS[@]:2}"
+        ;;
+      hardware-check)
+        root_hardware_check "${ARGS[@]:2}"
+        ;;
+      import-to-hardware)
+        root_import_to_hardware "${ARGS[@]:2}"
+        ;;
       sign-intermediate)
         root_sign_intermediate "${ARGS[@]:2}"
         ;;
@@ -136,7 +157,7 @@ case "${CMD}" in
         root_gen_crl "${ARGS[@]:2}"
         ;;
       *)
-        homeca_die "${EXIT_INVALID_ARGS}" "Unknown root subcommand '${SUBCMD}' (expected init, sign-intermediate, crl)"
+        homeca_die "${EXIT_INVALID_ARGS}" "Unknown root subcommand '${SUBCMD}' (expected init, offload, restore, hardware-check, import-to-hardware, sign-intermediate, crl)"
         ;;
     esac
     ;;
@@ -148,11 +169,14 @@ case "${CMD}" in
       import-cert)
         intermediate_import_cert "${ARGS[@]:2}"
         ;;
+      export)
+        intermediate_export "${ARGS[@]:2}"
+        ;;
       list)
         intermediate_list "${ARGS[@]:2}"
         ;;
       *)
-        homeca_die "${EXIT_INVALID_ARGS}" "Unknown intermediate subcommand '${SUBCMD}' (expected init, import-cert, list)"
+        homeca_die "${EXIT_INVALID_ARGS}" "Unknown intermediate subcommand '${SUBCMD}' (expected init, import-cert, export, list)"
         ;;
     esac
     ;;

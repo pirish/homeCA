@@ -43,6 +43,24 @@ try {
     & $Script:HomeCaPs1 --non-interactive cert revoke --ca "int-ps-sub" --name "app.home.arpa" --reason "superseded"
     Assert-True (Test-Path (Join-Path $env:HOMECA_DIR "intermediates/int-ps-sub/crl/intermediate.crl.pem")) "Intermediate CRL generated upon revocation"
 
+    # 6. Intermediate CA Issuer Bundle & Kubernetes cert-manager Manifest Export (Feature 002)
+    $exportDir = Join-Path $env:HOMECA_DIR "export-k8s"
+    & $Script:HomeCaPs1 --non-interactive intermediate export --name "int-ps-sub" --out-dir $exportDir --cert-manager --issuer-kind "ClusterIssuer"
+    Assert-True (Test-Path (Join-Path $exportDir "intermediate.crt.pem")) "Exported intermediate.crt.pem via PowerShell"
+    Assert-True (Test-Path (Join-Path $exportDir "intermediate.key.pem")) "Exported intermediate.key.pem via PowerShell"
+    Assert-True (Test-Path (Join-Path $exportDir "fullchain.pem")) "Exported fullchain.pem via PowerShell"
+    Assert-True (Test-Path (Join-Path $exportDir "cert-manager-issuer.yaml")) "Exported cert-manager-issuer.yaml via PowerShell"
+
+    # 7. Offline Root CA Offload & Transient --offline-key Signing (Feature 002)
+    $usbDir = Join-Path $env:HOMECA_DIR "usb-offline-root"
+    & $Script:HomeCaPs1 --non-interactive root offload --to $usbDir
+    Assert-True (-not (Test-Path (Join-Path $env:HOMECA_DIR "root/private/ca.key.pem"))) "Local Root CA private key removed after offload"
+    Assert-True (Test-Path (Join-Path $usbDir "private/ca.key.pem")) "Offloaded Root CA private key exists on external storage"
+
+    & $Script:HomeCaPs1 --non-interactive intermediate init --name "int-ps-offline" --cn "PS Offline Signed Int CA" --offline-key $usbDir --no-encrypt
+    Assert-True (Test-Path (Join-Path $env:HOMECA_DIR "intermediates/int-ps-offline/certs/intermediate.crt.pem")) "Intermediate CA signed transiently via --offline-key"
+    Assert-True (-not (Test-Path (Join-Path $env:HOMECA_DIR "root/private/ca.key.pem"))) "Zero local Root key residue after transient signing"
+
     Complete-Tests
 } finally {
     Remove-TestWorkspace

@@ -65,4 +65,19 @@ printf "%s\n" "${tui_input}" | "${HOMECA_BIN}" --no-gum tui >/dev/null 2>&1
 assert_file_exists "${HOMECA_DIR}/root/certs/ca.crt.pem" "Interactive TUI (native fallback) initialized Root CA"
 assert_file_exists "${HOMECA_DIR}/intermediates/int-tui/certs/intermediate.crt.pem" "Interactive TUI (native fallback) created Intermediate CA"
 
+# 5. Test Feature 002 TUI workflow: Export Intermediate CA for External Issuer / cert-manager (option 8)
+tui_export_dir="${TEST_TMPDIR}/tui-export-k8s"
+tui_export_input="$(cat <<EOF
+8
+1
+${tui_export_dir}
+y
+1
+cert-manager
+7
+EOF
+)"
+printf "%s\n" "${tui_export_input}" | "${HOMECA_BIN}" --no-gum tui >/dev/null 2>&1
+assert_file_exists "${tui_export_dir}/cert-manager-issuer.yaml" "Interactive TUI exported cert-manager-issuer.yaml"
+
 finish_tests

@@ -5,6 +5,7 @@ $ErrorActionPreference = "Stop"
 $LibDir = Join-Path (Split-Path -Parent $PSScriptRoot) "lib/ps1"
 . (Join-Path $LibDir "Common.ps1")
 . (Join-Path $LibDir "Config.ps1")
+if (Test-Path (Join-Path $LibDir "Hardware.ps1")) { . (Join-Path $LibDir "Hardware.ps1") }
 . (Join-Path $LibDir "Root.ps1")
 . (Join-Path $LibDir "Intermediate.ps1")
 if (Test-Path (Join-Path $LibDir "Cert.ps1"))  { . (Join-Path $LibDir "Cert.ps1") }
@@ -47,16 +48,21 @@ switch ($cmd) {
     }
     "root" {
         switch ($sub) {
-            "init"              { Initialize-HomeCaRoot -RemainingArgs $rest }
-            "sign-intermediate" { Sign-HomeCaIntermediateCsr -RemainingArgs $rest }
-            "crl"               { Update-HomeCaRootCrl }
-            default             { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown root subcommand '$sub'" }
+            "init"               { Initialize-HomeCaRoot -RemainingArgs $rest }
+            "offload"            { Invoke-HomeCaRootOffload -RemainingArgs $rest }
+            "restore"            { Restore-HomeCaRootKey -RemainingArgs $rest }
+            "hardware-check"     { Test-HomeCaHardware -RemainingArgs $rest }
+            "import-to-hardware" { Import-HomeCaRootToHardware -RemainingArgs $rest }
+            "sign-intermediate"  { Sign-HomeCaIntermediateCsr -RemainingArgs $rest }
+            "crl"                { Update-HomeCaRootCrl }
+            default              { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown root subcommand '$sub'" }
         }
     }
     "intermediate" {
         switch ($sub) {
             "init"        { Initialize-HomeCaIntermediate -RemainingArgs $rest }
             "import-cert" { Import-HomeCaIntermediateCert -RemainingArgs $rest }
+            "export"      { Export-HomeCaIntermediate -RemainingArgs $rest }
             "list"        { Get-HomeCaIntermediateList }
             default       { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown intermediate subcommand '$sub'" }
         }

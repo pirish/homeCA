@@ -117,3 +117,52 @@ function Write-HomeCaLeafExtConfig {
                         Replace("__SAN_LIST__", $SanList)
     Set-Content -Path $OutFile -Value $content -Encoding UTF8 -NoNewline
 }
+
+function Write-HomeCaCertManagerManifest {
+    param(
+        [string]$SecretName,
+        [string]$SecretNamespace,
+        [string]$IssuerKind,
+        [string]$IssuerName,
+        [string]$TlsCrtFile,
+        [string]$TlsKeyFile,
+        [string]$CaCrtFile,
+        [string]$OutFile,
+        [string]$PassphraseFile = $env:HOMECA_PASSPHRASE_FILE
+    )
+    if ($IssuerKind -ne "ClusterIssuer" -and $IssuerKind -ne "Issuer") {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Invalid --issuer-kind '$IssuerKind' (expected ClusterIssuer or Issuer)"
+    }
+    $tplPath = Join-Path $Script:HomeCaTemplatesDir "cert-manager-issuer.yaml.tpl"
+    if (-not (Test-Path $tplPath)) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_CRYPTO_ERR -Message "Missing template: $tplPath"
+    }
+    $tlsCrtB64 = ConvertTo-HomeCaBase64 -FilePath $TlsCrtFile
+    $caCrtB64 = ConvertTo-HomeCaBase64 -FilePath $CaCrtFile
+
+    $tmpKey = [System.IO.Path]::GetTempFileName()
+    try {
+        Export-HomeCaPrivateKeyFile -SourceKey $TlsKeyFile -DestinationKey $tmpKey -EncryptKey $false -PassphraseFile $PassphraseFile
+        $tlsKeyB64 = ConvertTo-HomeCaBase64 -FilePath $tmpKey
+    } finally {
+        if (Test-Path $tmpKey) { Remove-Item -Path $tmpKey -Force }
+    }
+
+    $issuerNsLine = if ($IssuerKind -eq "Issuer") { "  namespace: $SecretNamespace`n" } else { "" }
+    $content = Get-Content -Path $tplPath -Raw
+    $content = $content.Replace("__SECRET_NAME__", $SecretName).
+                        Replace("__SECRET_NAMESPACE__", $SecretNamespace).
+                        Replace("__TLS_CRT_B64__", $tlsCrtB64).
+                        Replace("__TLS_KEY_B64__", $tlsKeyB64).
+                        Replace("__CA_CRT_B64__", $caCrtB64).
+                        Replace("__ISSUER_KIND__", $IssuerKind).
+                        Replace("__ISSUER_NAME__", $IssuerName).
+                        Replace("__ISSUER_NAMESPACE_LINE__", $issuerNsLine)
+
+    $parentDir = Split-Path -Parent $OutFile
+    if ($parentDir -and -not (Test-Path $parentDir)) {
+        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    }
+    Set-Content -Path $OutFile -Value $content -Encoding UTF8 -NoNewline
+    Protect-HomeCaKeyFile -Path $OutFile
+}
