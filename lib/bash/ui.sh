@@ -134,7 +134,8 @@ homeca_tui_main() {
       "Renew an Existing Certificate" \
       "Exit" \
       "Export Intermediate CA for External Issuer / cert-manager" \
-      "Manage Offline Root CA & Hardware Tokens")" || break
+      "Manage Offline Root CA & Hardware Tokens" \
+      "Install OS Trust Anchors / Generate Java Keystore / Publish to AD")" || break
 
     case "${action}" in
       "Initialize Root CA")
@@ -224,6 +225,37 @@ homeca_tui_main() {
         ca_slug="$(ui_choose_intermediate)"
         name="$(ui_input "Certificate Name/Slug to Renew" "service.home.arpa")"
         cert_renew --ca "${ca_slug}" --name "${name}" --full-chain
+        ;;
+      "Install OS Trust Anchors / Generate Java Keystore / Publish to AD")
+        local trust_op
+        trust_op="$(ui_choose "Select Trust & Keystore Action" \
+          "Install CA Trust Anchors into Linux OS (Debian/Ubuntu or RHEL/Rocky)" \
+          "Generate Java Truststore / Identity Keystore (.p12 / .jks)" \
+          "Publish CA Certificates to Active Directory Domain Controller")"
+        case "${trust_op}" in
+          "Install CA Trust Anchors into Linux OS (Debian/Ubuntu or RHEL/Rocky)")
+            local distro target_root
+            distro="$(ui_choose "Select Linux Distribution Family" "auto" "debian" "rhel")"
+            target_root="$(ui_input "Target Filesystem Root" "/")"
+            trust_install_os --distro "${distro}" --target-root "${target_root}"
+            ;;
+          "Generate Java Truststore / Identity Keystore (.p12 / .jks)")
+            local out_file format storepass
+            out_file="$(ui_input "Output Keystore Path" "./homeca-truststore.p12")"
+            format="$(ui_choose "Select Keystore Format" "pkcs12" "jks")"
+            storepass="$(ui_input "Keystore Password (>= 6 chars)" "changeit")"
+            trust_java_keystore --out "${out_file}" --format "${format}" --storepass "${storepass}" --force
+            ;;
+          "Publish CA Certificates to Active Directory Domain Controller")
+            local dc_host
+            dc_host="$(ui_input "Target Domain Controller Hostname (leave empty for current domain)" "")"
+            if [[ -n "${dc_host}" ]]; then
+              trust_publish_ad --dc "${dc_host}" --ntauth
+            else
+              trust_publish_ad --ntauth
+            fi
+            ;;
+        esac
         ;;
       "Exit"|"")
         break

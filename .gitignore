@@ -20,6 +20,9 @@ ca-workspace/
 *.attr
 cert-manager-issuer.yaml
 *-issuer.yaml
+*.jks
+*truststore.p12
+*keystore.p12
 
 # Temporary & OS files
 .DS_Store

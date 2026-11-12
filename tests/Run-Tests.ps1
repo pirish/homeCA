@@ -61,6 +61,16 @@ try {
     Assert-True (Test-Path (Join-Path $env:HOMECA_DIR "intermediates/int-ps-offline/certs/intermediate.crt.pem")) "Intermediate CA signed transiently via --offline-key"
     Assert-True (-not (Test-Path (Join-Path $env:HOMECA_DIR "root/private/ca.key.pem"))) "Zero local Root key residue after transient signing"
 
+    # 8. OS Trust Anchor Install, Java Keystore & Active Directory Distribution (Feature 003)
+    $debianRoot = Join-Path $env:HOMECA_DIR "debian-staging"
+    New-Item -ItemType Directory -Force -Path (Join-Path $debianRoot "usr/local/share/ca-certificates") | Out-Null
+    & $Script:HomeCaPs1 --non-interactive trust install-os --distro debian --target-root $debianRoot --no-update
+    Assert-True (Test-Path (Join-Path $debianRoot "usr/local/share/ca-certificates/homeca-root.crt")) "Debian OS trust anchor installed via PowerShell"
+
+    $javaTruststore = Join-Path $env:HOMECA_DIR "ps-truststore.p12"
+    & $Script:HomeCaPs1 --non-interactive trust java-keystore --out $javaTruststore --storepass "changeit"
+    Assert-True (Test-Path $javaTruststore) "Java PKCS#12 truststore generated via PowerShell"
+
     Complete-Tests
 } finally {
     Remove-TestWorkspace

@@ -13,6 +13,10 @@ HomeCA is a cross-platform scripting toolkit (`bash` and `powershell`) that elim
   - **Smart Card & YubiKey Support (`root hardware-check` / `root init --hardware` / `root import-to-hardware`)**: Store and use the Root CA private key on a YubiKey PIV slot (`yubico-piv-tool` / `ykman`) or PKCS#11 Smart Card (`pkcs11-tool` / OpenSC) when host libraries are installed.
   - **Two-Step Air-Gapped CSR Workflow**: Generate an Intermediate CSR (`--offline-csr`), sign on an air-gapped host (`root sign-intermediate`), and import (`intermediate import-cert`).
 - **Intermediate CA Issuer Bundle & Kubernetes `cert-manager` Export**: Export an active Intermediate Signing CA (`intermediate.crt.pem`, unencrypted `0600` `intermediate.key.pem`, Root-included `fullchain.pem`, `ca.crt.pem`, and optional `intermediate.p12`) plus a ready-to-apply Kubernetes `cert-manager` YAML manifest (`Secret` + `ClusterIssuer`/`Issuer`) in a single command.
+- **OS Trust Store Import, Java Keystores & Active Directory Distribution**:
+  - **Linux OS Trust Anchors (`trust install-os`)**: Auto-detects Debian/Ubuntu (`/usr/local/share/ca-certificates` + `update-ca-certificates`) and RHEL/Fedora/Rocky/AlmaLinux (`/etc/pki/ca-trust/source/anchors` + `update-ca-trust extract`) to install the Root CA and active Intermediate CAs as OS trust anchors.
+  - **Java Truststore & Keystore Generation (`trust java-keystore`)**: Generates standalone `.p12` PKCS#12 (default) or legacy `.jks` truststores (`keytool` or OpenSSL `-jdktrust anyExtendedKeyUsage`), optionally merges the host JVM's default `cacerts` (`--merge-system-cacerts`), or packages a leaf certificate + private key + full chain into a `0600` Java identity keystore (`--leaf <slug>`).
+  - **Windows Certificate Store & Active Directory Distribution (`trust install-os` / `trust publish-ad`)**: Imports the Root CA (`Cert:\<Scope>\Root`) and active Intermediate CAs (`Cert:\<Scope>\CA`) on Windows, and publishes CA certificates to Active Directory (`RootCA`, `SubCA`, and optional `NTAuthCA` containers via `certutil -dspublish`) locally or against a remote Domain Controller (`--dc <hostname>`).
 - **Single-Step Leaf Full-Chain & PKCS#12 Export**: Issue `server`, `client`, or `both` leaf certificates with DNS and IP Subject Alternative Names (SANs), and export ordered `fullchain.pem`, `fullchain-root.pem`, and `.p12`/`.pfx` bundles during creation or on demand.
 - **Renewal Tracking & Single-Command Renewal**: Tracks all issued certificates in `$HOMECA_DIR/inventory.json`, flags expiring certificates (`ExpiringSoon`), and renews certificates in a single command without re-entering subject or SAN attributes (rotating private keys by default or preserving keys via `--reuse-key`).
 - **Dual-Mode CLI & Interactive TUI**: Scriptable non-interactive CLI flags for automation plus an interactive Terminal User Interface (TUI) powered by [`gum`](https://github.com/charmbracelet/gum) when installed, with automatic fallback to native terminal menus when `gum` is absent.
@@ -126,7 +130,34 @@ kubectl apply -f ./export-k8s-issuer/cert-manager-issuer.yaml
 ./bin/homeca intermediate import-cert --name "int-vpn" --cert "/tmp/int-vpn.crt.pem"
 ```
 
-### 7. Interactive Terminal UI (TUI)
+### 7. OS Trust Store Import, Java Keystores & Active Directory Distribution
+
+```bash
+# Linux (auto-detects Debian/Ubuntu or RHEL/Fedora/Rocky/AlmaLinux; installs Root + active Intermediates)
+sudo HOMECA_DIR="./ca-workspace" ./bin/homeca trust install-os
+
+# Install only the Root CA or stage into a container/chroot rootfs
+./bin/homeca trust install-os --distro debian --target-root /tmp/rootfs-staging --root-only --no-update
+
+# Generate a standalone Java PKCS#12 truststore (Root CA + active Intermediate CAs)
+./bin/homeca trust java-keystore --out ./homeca-truststore.p12 --storepass "changeit"
+
+# Generate a Java PKCS#12 truststore merged with the host JVM's default cacerts
+./bin/homeca trust java-keystore --out ./merged-cacerts.p12 --storepass "changeit" --merge-system-cacerts
+
+# Generate a Java identity keystore containing a leaf certificate, private key, and full chain (0600 permissions)
+./bin/homeca trust java-keystore --out ./grafana-keystore.p12 --ca "int-k8s" --leaf "grafana.home.arpa" --storepass "changeit"
+```
+
+```powershell
+# Windows: Import Root CA (Cert:\LocalMachine\Root) and active Intermediate CAs (Cert:\LocalMachine\CA)
+./bin/homeca.ps1 trust install-os --scope LocalMachine
+
+# Windows Active Directory: Publish Root CA (RootCA) and active Intermediates (SubCA + NTAuthCA) to a Domain Controller
+./bin/homeca.ps1 trust publish-ad --dc "dc01.corp.home.arpa" --ntauth
+```
+
+### 8. Interactive Terminal UI (TUI)
 
 ```bash
 # Launch interactive TUI (uses gum when available, or native prompts with --no-gum)
@@ -135,7 +166,7 @@ kubectl apply -f ./export-k8s-issuer/cert-manager-issuer.yaml
 ./bin/homeca --no-gum tui
 ```
 
-### 8. PowerShell Usage (Windows / Cross-Platform)
+### 9. PowerShell Usage (Windows / Cross-Platform)
 
 ```powershell
 ./bin/homeca.ps1 root init --cn "HomeCA Root Authority" --no-encrypt

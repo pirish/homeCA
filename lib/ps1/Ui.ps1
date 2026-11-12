@@ -51,6 +51,7 @@ function Start-HomeCaTui {
             "Export Intermediate CA for External Issuer / cert-manager",
             "Issue Leaf Certificate",
             "Export Full Certificate Chain",
+            "Install Windows Trust / Publish to AD / Generate Java Keystore",
             "View Certificate Inventory & Renewal Status",
             "Renew an Existing Certificate",
             "Exit"
@@ -116,6 +117,32 @@ function Start-HomeCaTui {
                 $ca = Read-HomeCaInput -PromptText "Issuing Intermediate CA Slug" -DefaultValue "int-homelab"
                 $name = Read-HomeCaInput -PromptText "Certificate Name" -DefaultValue "service.home.arpa"
                 Export-HomeCaCertificateChain -RemainingArgs @("--ca", $ca, "--name", $name, "--include-root")
+            }
+            "Install Windows Trust / Publish to AD / Generate Java Keystore" {
+                $trustOp = Select-HomeCaOption -Header "Select Trust / AD / Keystore Action" -Options @(
+                    "Import CA Certificates into Windows Certificate Store",
+                    "Push CA Certificates to Active Directory Domain Controller",
+                    "Generate Java Truststore / Keystore"
+                )
+                switch ($trustOp) {
+                    "Import CA Certificates into Windows Certificate Store" {
+                        $scope = Select-HomeCaOption -Header "Certificate Store Scope" -Options @("LocalMachine", "CurrentUser")
+                        Install-HomeCaWindowsTrust -RemainingArgs @("--scope", $scope)
+                    }
+                    "Push CA Certificates to Active Directory Domain Controller" {
+                        $dc = Read-HomeCaInput -PromptText "Domain Controller FQDN (blank for local domain)" -DefaultValue ""
+                        if ($dc) {
+                            Publish-HomeCaActiveDirectory -RemainingArgs @("--dc", $dc, "--ntauth")
+                        } else {
+                            Publish-HomeCaActiveDirectory -RemainingArgs @("--ntauth")
+                        }
+                    }
+                    "Generate Java Truststore / Keystore" {
+                        $out = Read-HomeCaInput -PromptText "Output Keystore File" -DefaultValue "./homeca-truststore.p12"
+                        $pass = Read-HomeCaInput -PromptText "Keystore Password (>= 6 chars)" -DefaultValue "changeit"
+                        New-HomeCaJavaKeystore -RemainingArgs @("--out", $out, "--storepass", $pass, "--force")
+                    }
+                }
             }
             "View Certificate Inventory & Renewal Status" {
                 Get-HomeCaRenewalStatus -RemainingArgs @("--expiring-within", "30")

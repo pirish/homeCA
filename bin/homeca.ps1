@@ -10,6 +10,7 @@ if (Test-Path (Join-Path $LibDir "Hardware.ps1")) { . (Join-Path $LibDir "Hardwa
 . (Join-Path $LibDir "Intermediate.ps1")
 if (Test-Path (Join-Path $LibDir "Cert.ps1"))  { . (Join-Path $LibDir "Cert.ps1") }
 if (Test-Path (Join-Path $LibDir "Renew.ps1")) { . (Join-Path $LibDir "Renew.ps1") }
+if (Test-Path (Join-Path $LibDir "Trust.ps1")) { . (Join-Path $LibDir "Trust.ps1") }
 if (Test-Path (Join-Path $LibDir "Ui.ps1"))    { . (Join-Path $LibDir "Ui.ps1") }
 
 $filteredArgs = @()
@@ -82,6 +83,14 @@ switch ($cmd) {
             "status" { Get-HomeCaRenewalStatus -RemainingArgs $rest }
             "list"   { Get-HomeCaRenewalStatus -RemainingArgs $rest }
             default  { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown renew subcommand '$sub'" }
+        }
+    }
+    "trust" {
+        switch ($sub) {
+            "install-os"    { Install-HomeCaWindowsTrust -RemainingArgs $rest }
+            "java-keystore" { New-HomeCaJavaKeystore -RemainingArgs $rest }
+            "publish-ad"    { Publish-HomeCaActiveDirectory -RemainingArgs $rest }
+            default         { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown trust subcommand '$sub'" }
         }
     }
     default {

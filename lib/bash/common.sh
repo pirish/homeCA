@@ -11,6 +11,7 @@ EXIT_INVALID_ARGS=2
 EXIT_CONFLICT=3
 EXIT_OFFLINE_KEY=4
 EXIT_HARDWARE_UNAVAILABLE=5
+EXIT_TRUST_PRIVILEGE=6
 
 homeca_workspace_dir() {
   printf "%s" "${HOMECA_DIR:-$(pwd)/ca-workspace}"
@@ -269,4 +270,65 @@ homeca_export_private_key() {
 
   umask "${old_umask}"
   homeca_secure_key_file "${dst_key}"
+}
+
+homeca_resolve_trust_ca_list() {
+  local root_only="${1:-0}"
+  local ca_filter="${2:-}"
+
+  local ws root_dir
+  ws="$(homeca_workspace_dir)"
+  root_dir="${ws}/root"
+
+  if [[ ! -f "${root_dir}/certs/ca.crt.pem" || ! -f "${root_dir}/ca-meta.json" ]]; then
+    homeca_die "${EXIT_INVALID_ARGS}" "Root CA is not initialized in ${root_dir}"
+  fi
+
+  if [[ -n "${ca_filter}" ]]; then
+    if [[ "${ca_filter}" == "root" ]]; then
+      local r_ser r_sub
+      r_ser="$(jq -r '.serial // "NONE"' "${root_dir}/ca-meta.json")"
+      r_sub="$(jq -r '.subject // "Root CA"' "${root_dir}/ca-meta.json")"
+      printf "root|%s|%s|%s\n" "${root_dir}/certs/ca.crt.pem" "${r_ser}" "${r_sub}"
+      return 0
+    fi
+    local int_dir="${ws}/intermediates/${ca_filter}"
+    if [[ ! -f "${int_dir}/ca-meta.json" ]]; then
+      homeca_die "${EXIT_INVALID_ARGS}" "Intermediate CA '${ca_filter}' does not exist"
+    fi
+    local st ser sub
+    st="$(jq -r '.status' "${int_dir}/ca-meta.json")"
+    if [[ "${st}" != "Active" ]]; then
+      homeca_die "${EXIT_INVALID_ARGS}" "Intermediate CA '${ca_filter}' is not Active (status: ${st})"
+    fi
+    ser="$(jq -r '.serial // "NONE"' "${int_dir}/ca-meta.json")"
+    sub="$(jq -r '.subject // "Intermediate CA"' "${int_dir}/ca-meta.json")"
+    printf "%s|%s|%s|%s\n" "${ca_filter}" "${int_dir}/certs/intermediate.crt.pem" "${ser}" "${sub}"
+    return 0
+  fi
+
+  local r_ser r_sub
+  r_ser="$(jq -r '.serial // "NONE"' "${root_dir}/ca-meta.json")"
+  r_sub="$(jq -r '.subject // "Root CA"' "${root_dir}/ca-meta.json")"
+  printf "root|%s|%s|%s\n" "${root_dir}/certs/ca.crt.pem" "${r_ser}" "${r_sub}"
+
+  if [[ "${root_only}" == "1" ]]; then
+    return 0
+  fi
+
+  shopt -s nullglob
+  local meta_files=("${ws}/intermediates"/*/ca-meta.json)
+  for mf in "${meta_files[@]}"; do
+    local id st ser sub int_crt
+    id="$(jq -r '.id' "${mf}")"
+    st="$(jq -r '.status' "${mf}")"
+    if [[ "${st}" == "Active" ]]; then
+      ser="$(jq -r '.serial // "NONE"' "${mf}")"
+      sub="$(jq -r '.subject // "Intermediate CA"' "${mf}")"
+      int_crt="$(dirname "${mf}")/certs/intermediate.crt.pem"
+      if [[ -f "${int_crt}" ]]; then
+        printf "%s|%s|%s|%s\n" "${id}" "${int_crt}" "${ser}" "${sub}"
+      fi
+    fi
+  done
 }

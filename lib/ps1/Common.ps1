@@ -10,6 +10,7 @@ $Script:EXIT_INVALID_ARGS = 2
 $Script:EXIT_CONFLICT = 3
 $Script:EXIT_OFFLINE_KEY = 4
 $Script:EXIT_HARDWARE_UNAVAILABLE = 5
+$Script:EXIT_TRUST_PRIVILEGE = 6
 
 function Get-HomeCaWorkspaceDir {
     if ($env:HOMECA_DIR -and $env:HOMECA_DIR.Trim() -ne "") {
@@ -220,4 +221,58 @@ function Export-HomeCaPrivateKeyFile {
         Stop-HomeCaWithError -ExitCode $Script:EXIT_CRYPTO_ERR -Message "Failed to export private key to $DestinationKey"
     }
     Protect-HomeCaKeyFile -Path $DestinationKey
+}
+
+function Get-HomeCaTrustTargetCertificates {
+    param(
+        [bool]$RootOnly = $false,
+        [string]$CaFilter = ""
+    )
+    $ws = Get-HomeCaWorkspaceDir
+    $rootDir = Join-Path $ws "root"
+    $rootCrt = Join-Path $rootDir "certs/ca.crt.pem"
+    $rootMetaPath = Join-Path $rootDir "ca-meta.json"
+    if (-not (Test-Path $rootCrt) -or -not (Test-Path $rootMetaPath)) {
+        Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Root CA is not initialized"
+    }
+    $rootMeta = Get-Content $rootMetaPath -Raw | ConvertFrom-Json
+    $results = @()
+
+    if (-not [string]::IsNullOrWhiteSpace($CaFilter)) {
+        if ($CaFilter -eq "root") {
+            $results += [PSCustomObject]@{ Id = "root"; Type = "root"; CertPath = $rootCrt; Serial = $rootMeta.serial; Subject = $rootMeta.subject }
+            return $results
+        }
+        $intDir = Join-Path $ws "intermediates/$CaFilter"
+        $intMetaPath = Join-Path $intDir "ca-meta.json"
+        if (-not (Test-Path $intMetaPath)) {
+            Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Intermediate CA '$CaFilter' does not exist"
+        }
+        $intMeta = Get-Content $intMetaPath -Raw | ConvertFrom-Json
+        if ($intMeta.status -ne "Active") {
+            Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Intermediate CA '$CaFilter' is not Active"
+        }
+        $results += [PSCustomObject]@{ Id = $CaFilter; Type = "intermediate"; CertPath = (Join-Path $intDir "certs/intermediate.crt.pem"); Serial = $intMeta.serial; Subject = $intMeta.subject }
+        return $results
+    }
+
+    $results += [PSCustomObject]@{ Id = "root"; Type = "root"; CertPath = $rootCrt; Serial = $rootMeta.serial; Subject = $rootMeta.subject }
+    if ($RootOnly) {
+        return $results
+    }
+
+    $intsDir = Join-Path $ws "intermediates"
+    if (Test-Path $intsDir) {
+        foreach ($d in (Get-ChildItem -Path $intsDir -Directory)) {
+            $mp = Join-Path $d.FullName "ca-meta.json"
+            $cp = Join-Path $d.FullName "certs/intermediate.crt.pem"
+            if ((Test-Path $mp) -and (Test-Path $cp)) {
+                $im = Get-Content $mp -Raw | ConvertFrom-Json
+                if ($im.status -eq "Active") {
+                    $results += [PSCustomObject]@{ Id = $im.id; Type = "intermediate"; CertPath = $cp; Serial = $im.serial; Subject = $im.subject }
+                }
+            }
+        }
+    }
+    return $results
 }

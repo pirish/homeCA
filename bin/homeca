@@ -28,6 +28,10 @@ if [[ -f "${REPO_ROOT}/lib/bash/renew.sh" ]]; then
   # shellcheck source=../lib/bash/renew.sh
   source "${REPO_ROOT}/lib/bash/renew.sh"
 fi
+if [[ -f "${REPO_ROOT}/lib/bash/trust.sh" ]]; then
+  # shellcheck source=../lib/bash/trust.sh
+  source "${REPO_ROOT}/lib/bash/trust.sh"
+fi
 if [[ -f "${REPO_ROOT}/lib/bash/ui.sh" ]]; then
   # shellcheck source=../lib/bash/ui.sh
   source "${REPO_ROOT}/lib/bash/ui.sh"
@@ -67,6 +71,9 @@ Commands:
   cert list                 List issued certificates across Intermediate CAs
 
   renew status              Inspect certificate inventory and expiration status
+  trust install-os          Install CA trust anchors into OS trust store (Debian/RHEL/Windows)
+  trust java-keystore       Generate Java PKCS#12 or JKS truststore / leaf identity keystore
+  trust publish-ad          Publish CA certificates to an Active Directory Domain Controller
   tui / ui                  Launch interactive Terminal User Interface
 EOF
 }
@@ -213,6 +220,22 @@ case "${CMD}" in
         ;;
       *)
         homeca_die "${EXIT_INVALID_ARGS}" "Unknown renew subcommand '${SUBCMD}' (expected status)"
+        ;;
+    esac
+    ;;
+  trust)
+    case "${SUBCMD}" in
+      install-os)
+        trust_install_os "${ARGS[@]:2}"
+        ;;
+      java-keystore)
+        trust_java_keystore "${ARGS[@]:2}"
+        ;;
+      publish-ad)
+        trust_publish_ad "${ARGS[@]:2}"
+        ;;
+      *)
+        homeca_die "${EXIT_INVALID_ARGS}" "Unknown trust subcommand '${SUBCMD}' (expected install-os, java-keystore, publish-ad)"
         ;;
     esac
     ;;

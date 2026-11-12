@@ -49,6 +49,7 @@ assert_file_exists "${REPO_ROOT}/lib/ps1/Root.ps1" "PowerShell Root.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Intermediate.ps1" "PowerShell Intermediate.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Cert.ps1" "PowerShell Cert.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Renew.ps1" "PowerShell Renew.ps1 exists"
+assert_file_exists "${REPO_ROOT}/lib/ps1/Trust.ps1" "PowerShell Trust.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Ui.ps1" "PowerShell Ui.ps1 exists"
 
 # 4. Verify Feature 002 cross-platform schema extensions (intermediate export + root offload)
@@ -59,5 +60,16 @@ assert_file_exists "${export_dir}/cert-manager-issuer.yaml" "Cross-platform inte
 offline_dir="${TEST_TMPDIR}/cross-offline-root"
 "${HOMECA_BIN}" --non-interactive root offload --to "${offline_dir}"
 assert_eq "offline-media" "$(jq -r '.storage_mode' "${HOMECA_DIR}/root/ca-meta.json")" "root/ca-meta.json storage_mode conforms to Feature 002 schema"
+
+# 5. Verify Feature 003 cross-platform trust & Java keystore compatibility
+staging_debian="${TEST_TMPDIR}/cross-debian"
+mkdir -p "${staging_debian}/usr/local/share/ca-certificates"
+"${HOMECA_BIN}" --non-interactive trust install-os --distro debian --target-root "${staging_debian}" --no-update
+assert_file_exists "${staging_debian}/usr/local/share/ca-certificates/homeca-root.crt" "Cross-platform trust install-os stages Root CA anchor"
+assert_file_exists "${staging_debian}/usr/local/share/ca-certificates/homeca-int-shared.crt" "Cross-platform trust install-os stages Intermediate CA anchor"
+
+cross_p12="${TEST_TMPDIR}/cross-truststore.p12"
+"${HOMECA_BIN}" --non-interactive trust java-keystore --out "${cross_p12}" --storepass "changeit"
+assert_file_exists "${cross_p12}" "Cross-platform trust java-keystore generates PKCS#12 truststore"
 
 finish_tests
