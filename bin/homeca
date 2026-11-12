@@ -74,6 +74,7 @@ Commands:
   trust install-os          Install CA trust anchors into OS trust store (Debian/RHEL/Windows)
   trust java-keystore       Generate Java PKCS#12 or JKS truststore / leaf identity keystore
   trust publish-ad          Publish CA certificates to an Active Directory Domain Controller
+  serve                     Start the Web Application, REST API & Mobile Onboarding HTTP server
   tui / ui                  Launch interactive Terminal User Interface
 EOF
 }
@@ -143,25 +144,25 @@ case "${CMD}" in
   root)
     case "${SUBCMD}" in
       init)
-        root_init "${ARGS[@]:2}"
+        homeca_with_lock root_init "${ARGS[@]:2}"
         ;;
       offload)
-        root_offload "${ARGS[@]:2}"
+        homeca_with_lock root_offload "${ARGS[@]:2}"
         ;;
       restore)
-        root_restore "${ARGS[@]:2}"
+        homeca_with_lock root_restore "${ARGS[@]:2}"
         ;;
       hardware-check)
         root_hardware_check "${ARGS[@]:2}"
         ;;
       import-to-hardware)
-        root_import_to_hardware "${ARGS[@]:2}"
+        homeca_with_lock root_import_to_hardware "${ARGS[@]:2}"
         ;;
       sign-intermediate)
-        root_sign_intermediate "${ARGS[@]:2}"
+        homeca_with_lock root_sign_intermediate "${ARGS[@]:2}"
         ;;
       crl)
-        root_gen_crl "${ARGS[@]:2}"
+        homeca_with_lock root_gen_crl "${ARGS[@]:2}"
         ;;
       *)
         homeca_die "${EXIT_INVALID_ARGS}" "Unknown root subcommand '${SUBCMD}' (expected init, offload, restore, hardware-check, import-to-hardware, sign-intermediate, crl)"
@@ -171,13 +172,13 @@ case "${CMD}" in
   intermediate)
     case "${SUBCMD}" in
       init)
-        intermediate_init "${ARGS[@]:2}"
+        homeca_with_lock intermediate_init "${ARGS[@]:2}"
         ;;
       import-cert)
-        intermediate_import_cert "${ARGS[@]:2}"
+        homeca_with_lock intermediate_import_cert "${ARGS[@]:2}"
         ;;
       export)
-        intermediate_export "${ARGS[@]:2}"
+        homeca_with_lock intermediate_export "${ARGS[@]:2}"
         ;;
       list)
         intermediate_list "${ARGS[@]:2}"
@@ -190,16 +191,16 @@ case "${CMD}" in
   cert)
     case "${SUBCMD}" in
       create)
-        cert_create "${ARGS[@]:2}"
+        homeca_with_lock cert_create "${ARGS[@]:2}"
         ;;
       export-chain)
-        cert_export_chain "${ARGS[@]:2}"
+        homeca_with_lock cert_export_chain "${ARGS[@]:2}"
         ;;
       renew)
-        cert_renew "${ARGS[@]:2}"
+        homeca_with_lock cert_renew "${ARGS[@]:2}"
         ;;
       revoke)
-        cert_revoke "${ARGS[@]:2}"
+        homeca_with_lock cert_revoke "${ARGS[@]:2}"
         ;;
       list)
         cert_list "${ARGS[@]:2}"
@@ -226,18 +227,24 @@ case "${CMD}" in
   trust)
     case "${SUBCMD}" in
       install-os)
-        trust_install_os "${ARGS[@]:2}"
+        homeca_with_lock trust_install_os "${ARGS[@]:2}"
         ;;
       java-keystore)
-        trust_java_keystore "${ARGS[@]:2}"
+        homeca_with_lock trust_java_keystore "${ARGS[@]:2}"
         ;;
       publish-ad)
-        trust_publish_ad "${ARGS[@]:2}"
+        homeca_with_lock trust_publish_ad "${ARGS[@]:2}"
         ;;
       *)
         homeca_die "${EXIT_INVALID_ARGS}" "Unknown trust subcommand '${SUBCMD}' (expected install-os, java-keystore, publish-ad)"
         ;;
     esac
+    ;;
+  serve)
+    exec python3 "${REPO_ROOT}/lib/web/server.py" \
+      --dir "$(homeca_workspace_dir)" \
+      --homeca-bin "${REPO_ROOT}/bin/homeca" \
+      "${ARGS[@]:1}"
     ;;
   *)
     homeca_die "${EXIT_INVALID_ARGS}" "Unknown command '${CMD}'. Run 'homeca --help' for usage."

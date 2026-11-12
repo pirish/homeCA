@@ -332,3 +332,28 @@ homeca_resolve_trust_ca_list() {
     fi
   done
 }
+
+# Execute a command while holding an exclusive workspace advisory lock ($HOMECA_DIR/.homeca.lock).
+# Re-entrant safe via HOMECA_LOCK_HELD=1.
+homeca_with_lock() {
+  local ws
+  ws="$(homeca_workspace_dir)"
+  mkdir -p "${ws}"
+  if [[ "${HOMECA_LOCK_HELD:-0}" == "1" ]]; then
+    "$@"
+    return $?
+  fi
+  local lock_file="${ws}/.homeca.lock"
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x 200
+      export HOMECA_LOCK_HELD=1
+      "$@"
+    ) 200>"${lock_file}"
+    return $?
+  else
+    export HOMECA_LOCK_HELD=1
+    "$@"
+    return $?
+  fi
+}

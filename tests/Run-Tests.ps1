@@ -71,6 +71,11 @@ try {
     & $Script:HomeCaPs1 --non-interactive trust java-keystore --out $javaTruststore --storepass "changeit"
     Assert-True (Test-Path $javaTruststore) "Java PKCS#12 truststore generated via PowerShell"
 
+    # 9. Web Application, REST API & Container Files (Feature 004)
+    $repoRoot = Split-Path -Parent $PSScriptRoot
+    Assert-True (Test-Path (Join-Path $repoRoot "lib/web/server.py")) "Python Web/API server module exists"
+    Assert-True (Test-Path (Join-Path $repoRoot "Dockerfile")) "Dockerfile exists for container deployment"
+
     Complete-Tests
 } finally {
     Remove-TestWorkspace

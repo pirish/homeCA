@@ -51,6 +51,10 @@ assert_file_exists "${REPO_ROOT}/lib/ps1/Cert.ps1" "PowerShell Cert.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Renew.ps1" "PowerShell Renew.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Trust.ps1" "PowerShell Trust.ps1 exists"
 assert_file_exists "${REPO_ROOT}/lib/ps1/Ui.ps1" "PowerShell Ui.ps1 exists"
+assert_file_exists "${REPO_ROOT}/lib/web/server.py" "Python Web/API server.py exists"
+assert_file_exists "${REPO_ROOT}/lib/web/qrcode_svg.py" "Python SVG QR generator qrcode_svg.py exists"
+assert_file_exists "${REPO_ROOT}/Dockerfile" "Container Dockerfile exists"
+assert_file_exists "${REPO_ROOT}/compose.yaml" "Docker Compose compose.yaml exists"
 
 # 4. Verify Feature 002 cross-platform schema extensions (intermediate export + root offload)
 export_dir="${TEST_TMPDIR}/cross-export"

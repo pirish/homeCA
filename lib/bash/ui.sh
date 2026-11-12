@@ -135,7 +135,8 @@ homeca_tui_main() {
       "Exit" \
       "Export Intermediate CA for External Issuer / cert-manager" \
       "Manage Offline Root CA & Hardware Tokens" \
-      "Install OS Trust Anchors / Generate Java Keystore / Publish to AD")" || break
+      "Install OS Trust Anchors / Generate Java Keystore / Publish to AD" \
+      "Launch Web Application & API Server (serve)")" || break
 
     case "${action}" in
       "Initialize Root CA")
@@ -256,6 +257,16 @@ homeca_tui_main() {
             fi
             ;;
         esac
+        ;;
+      "Launch Web Application & API Server (serve)")
+        local bind_host bind_port
+        bind_host="$(ui_input "Bind IP Address" "127.0.0.1")"
+        bind_port="$(ui_input "Bind TCP Port" "8080")"
+        python3 "${REPO_ROOT}/lib/web/server.py" \
+          --dir "$(homeca_workspace_dir)" \
+          --homeca-bin "${REPO_ROOT}/bin/homeca" \
+          --host "${bind_host}" \
+          --port "${bind_port}"
         ;;
       "Exit"|"")
         break

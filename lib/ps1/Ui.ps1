@@ -54,6 +54,7 @@ function Start-HomeCaTui {
             "Install Windows Trust / Publish to AD / Generate Java Keystore",
             "View Certificate Inventory & Renewal Status",
             "Renew an Existing Certificate",
+            "Launch Web Application & API Server (serve)",
             "Exit"
         )
         switch ($choice) {
@@ -151,6 +152,12 @@ function Start-HomeCaTui {
                 $ca = Read-HomeCaInput -PromptText "Issuing Intermediate CA Slug" -DefaultValue "int-homelab"
                 $name = Read-HomeCaInput -PromptText "Certificate Name" -DefaultValue "service.home.arpa"
                 Invoke-HomeCaCertificateRenewal -RemainingArgs @("--ca", $ca, "--name", $name, "--full-chain")
+            }
+            "Launch Web Application & API Server (serve)" {
+                $bindHost = Read-HomeCaInput -PromptText "Bind Host" -DefaultValue "127.0.0.1"
+                $bindPort = Read-HomeCaInput -PromptText "Bind Port" -DefaultValue "8080"
+                $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+                & python3 (Join-Path $repoRoot "lib/web/server.py") --dir (Get-HomeCaWorkspaceDir) --homeca-bin (Join-Path $repoRoot "bin/homeca") --host $bindHost --port $bindPort
             }
             "Exit" { return }
             default { return }

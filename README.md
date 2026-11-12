@@ -19,6 +19,11 @@ HomeCA is a cross-platform scripting toolkit (`bash` and `powershell`) that elim
   - **Windows Certificate Store & Active Directory Distribution (`trust install-os` / `trust publish-ad`)**: Imports the Root CA (`Cert:\<Scope>\Root`) and active Intermediate CAs (`Cert:\<Scope>\CA`) on Windows, and publishes CA certificates to Active Directory (`RootCA`, `SubCA`, and optional `NTAuthCA` containers via `certutil -dspublish`) locally or against a remote Domain Controller (`--dc <hostname>`).
 - **Single-Step Leaf Full-Chain & PKCS#12 Export**: Issue `server`, `client`, or `both` leaf certificates with DNS and IP Subject Alternative Names (SANs), and export ordered `fullchain.pem`, `fullchain-root.pem`, and `.p12`/`.pfx` bundles during creation or on demand.
 - **Renewal Tracking & Single-Command Renewal**: Tracks all issued certificates in `$HOMECA_DIR/inventory.json`, flags expiring certificates (`ExpiringSoon`), and renews certificates in a single command without re-entering subject or SAN attributes (rotating private keys by default or preserving keys via `--reuse-key`).
+- **Web Application, Automation REST API, Mobile Onboarding & Docker Container**:
+  - **Web Dashboard (`homeca serve`)**: Zero-dependency Python 3 web server operating on the shared `$HOMECA_DIR` workspace (while keeping CLI and TUI as the primary interfaces). Displays the CA hierarchy and leaf certificate inventory with live expiration status, offers one-click downloads (`.crt.pem`, `fullchain.pem`, `fullchain-root.pem`, `.p12`, Java truststore), and provides forms to issue, renew, or revoke leaf certificates and create Intermediate CAs.
+  - **Ansible & Terraform Automation API (`/api/v1/...`)**: Versioned REST/JSON API with idempotent `ensure` semantics (`POST /api/v1/certs`) returning inline `cert_pem`, `chain_pem`, `fullchain_pem`, `fullchain_root_pem`, and `key_pem` alongside certificate metadata, protected by optional Bearer / API-key authentication (`HOMECA_API_TOKEN`).
+  - **Android & iOS/iPadOS Mobile Onboarding (`/enroll`)**: Serves a unified Apple Configuration Profile (`/enroll/ios.mobileconfig`, `application/x-apple-aspen-config`) bundling the Root CA and active Intermediate CAs, Android `.crt` downloads (`/enroll/android/<ca_id>.crt`, `application/x-x509-ca-cert`), and a self-contained SVG QR code (`/enroll/qr.svg`).
+  - **Docker Container Packaging (`Dockerfile` & `compose.yaml`)**: Packages the HomeCA CLI, TUI, and Web/API server in an Alpine container with `$HOMECA_DIR` mounted at `/var/lib/homeca`.
 - **Dual-Mode CLI & Interactive TUI**: Scriptable non-interactive CLI flags for automation plus an interactive Terminal User Interface (TUI) powered by [`gum`](https://github.com/charmbracelet/gum) when installed, with automatic fallback to native terminal menus when `gum` is absent.
 
 ---
@@ -157,7 +162,38 @@ sudo HOMECA_DIR="./ca-workspace" ./bin/homeca trust install-os
 ./bin/homeca.ps1 trust publish-ad --dc "dc01.corp.home.arpa" --ntauth
 ```
 
-### 8. Interactive Terminal UI (TUI)
+### 8. Web Application, Automation REST API, Mobile Onboarding & Docker Container
+
+```bash
+# Start the Web Dashboard, Automation API & Mobile Onboarding Server (default 127.0.0.1:8080)
+export HOMECA_API_TOKEN="my-automation-token"
+./bin/homeca serve --host 0.0.0.0 --port 8080
+
+# Request/ensure a certificate idempotently via REST API (Ansible / Terraform / curl)
+curl -s -X POST http://127.0.0.1:8080/api/v1/certs \
+  -H "Authorization: Bearer my-automation-token" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ca": "int-k8s",
+    "name": "vault.home.arpa",
+    "cn": "vault.home.arpa",
+    "san": "DNS:vault.home.arpa,IP:10.0.10.20",
+    "profile": "server",
+    "days": 397,
+    "ensure": true,
+    "renew_within_days": 30
+  }' | jq .
+
+# Mobile Device Onboarding URLs (open on iOS/Android or scan QR code at /enroll):
+# - Onboarding Page & QR Code: http://<host>:8080/enroll
+# - Apple iOS/iPadOS/macOS Profile: http://<host>:8080/enroll/ios.mobileconfig
+# - Android Root CA Certificate:    http://<host>:8080/enroll/android/root.crt
+
+# Run in a Docker Container with $HOMECA_DIR mounted at /var/lib/homeca
+HOMECA_DIR="./ca-workspace" HOMECA_API_TOKEN="my-automation-token" docker compose up -d
+```
+
+### 9. Interactive Terminal UI (TUI)
 
 ```bash
 # Launch interactive TUI (uses gum when available, or native prompts with --no-gum)
@@ -166,7 +202,7 @@ sudo HOMECA_DIR="./ca-workspace" ./bin/homeca trust install-os
 ./bin/homeca --no-gum tui
 ```
 
-### 9. PowerShell Usage (Windows / Cross-Platform)
+### 10. PowerShell Usage (Windows / Cross-Platform)
 
 ```powershell
 ./bin/homeca.ps1 root init --cn "HomeCA Root Authority" --no-encrypt

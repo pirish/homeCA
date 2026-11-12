@@ -276,3 +276,26 @@ function Get-HomeCaTrustTargetCertificates {
     }
     return $results
 }
+
+function Invoke-HomeCaWithLock {
+    param([Parameter(Mandatory = $true)][scriptblock]$Action)
+    $ws = Get-HomeCaWorkspaceDir
+    if (-not (Test-Path $ws)) {
+        New-Item -ItemType Directory -Force -Path $ws | Out-Null
+    }
+    if ($env:HOMECA_LOCK_HELD -eq "1") {
+        return (& $Action)
+    }
+    $lockPath = Join-Path $ws ".homeca.lock"
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $env:HOMECA_LOCK_HELD = "1"
+        return (& $Action)
+    } finally {
+        $env:HOMECA_LOCK_HELD = $null
+        if ($null -ne $stream) {
+            $stream.Dispose()
+        }
+    }
+}

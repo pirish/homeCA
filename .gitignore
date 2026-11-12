@@ -6,6 +6,7 @@
 
 # HomeCA Workspace & Cryptographic Artifacts
 ca-workspace/
+export-*/
 *.key
 *.key.pem
 *.csr
@@ -25,6 +26,10 @@ cert-manager-issuer.yaml
 *keystore.p12
 
 # Temporary & OS files
+.homeca.lock
+__pycache__/
+*.pyc
+*.pid
 .DS_Store
 Thumbs.db
 *.tmp

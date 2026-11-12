@@ -87,11 +87,20 @@ switch ($cmd) {
     }
     "trust" {
         switch ($sub) {
-            "install-os"    { Install-HomeCaWindowsTrust -RemainingArgs $rest }
-            "java-keystore" { New-HomeCaJavaKeystore -RemainingArgs $rest }
-            "publish-ad"    { Publish-HomeCaActiveDirectory -RemainingArgs $rest }
+            "install-os"    { Invoke-HomeCaWithLock { Install-HomeCaWindowsTrust -RemainingArgs $rest } }
+            "java-keystore" { Invoke-HomeCaWithLock { New-HomeCaJavaKeystore -RemainingArgs $rest } }
+            "publish-ad"    { Invoke-HomeCaWithLock { Publish-HomeCaActiveDirectory -RemainingArgs $rest } }
             default         { Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown trust subcommand '$sub'" }
         }
+    }
+    "serve" {
+        $serveArgs = if ($filteredArgs.Count -gt 1) { $filteredArgs[1..($filteredArgs.Count - 1)] } else { @() }
+        $repoRoot = Split-Path -Parent $PSScriptRoot
+        $serverPy = Join-Path $repoRoot "lib/web/server.py"
+        $homecaBin = Join-Path $repoRoot "bin/homeca"
+        $ws = Get-HomeCaWorkspaceDir
+        & python3 $serverPy --dir $ws --homeca-bin $homecaBin @serveArgs
+        exit $LASTEXITCODE
     }
     default {
         Stop-HomeCaWithError -ExitCode $Script:EXIT_INVALID_ARGS -Message "Unknown command '$cmd'"
