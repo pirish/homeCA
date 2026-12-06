@@ -15,6 +15,16 @@ assert_contains "${dockerfile_text}" "COPY templates/ /opt/homeca/templates/" "D
 assert_contains "${dockerfile_text}" "USER 1000:1000" "Dockerfile runs as non-root user"
 assert_contains "${dockerfile_text}" "/api/v1/health" "Dockerfile defines healthcheck against /api/v1/health"
 
+# 1b. Verify symlinked homeca entrypoint resolves repo root & templates (matches /usr/local/bin/homeca in container)
+setup_test_workspace
+trap teardown_test_workspace EXIT
+SYMLINK_BIN="${TEST_TMPDIR}/homeca-link"
+ln -s "${REPO_ROOT}/bin/homeca" "${SYMLINK_BIN}"
+assert_exit_code 0 "Symlinked homeca binary runs root init successfully" \
+  "${SYMLINK_BIN}" --non-interactive root init --cn "Symlink Test Root CA" --no-encrypt
+assert_exit_code 0 "Symlinked homeca binary runs intermediate init successfully" \
+  "${SYMLINK_BIN}" --non-interactive intermediate init --name "int-sym" --cn "Symlink Test Int CA" --no-encrypt
+
 # 2. Verify Helm chart files exist
 assert_file_exists "${CHART_DIR}/Chart.yaml" "Chart.yaml exists"
 assert_file_exists "${CHART_DIR}/values.yaml" "values.yaml exists"

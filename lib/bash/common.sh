@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Common utilities for HomeCA (Bash)
 
-HOMECA_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+HOMECA_ROOT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HOMECA_TEMPLATES_DIR="${HOMECA_ROOT_DIR}/templates"
 
 # Exit codes per contracts/cli-contract.md
