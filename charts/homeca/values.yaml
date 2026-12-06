@@ -1,0 +1,146 @@
+# Default values for homeca.
+
+# HomeCA stores CA state in $HOMECA_DIR with an exclusive advisory lock (.homeca.lock).
+# Keep replicaCount at 1 unless using shared RWX storage with external coordination.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/pirish/homeca
+  pullPolicy: IfNotPresent
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Use Recreate by default so ReadWriteOnce PVCs detach cleanly during upgrades.
+strategy:
+  type: Recreate
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+homeca:
+  # Directory inside the container where the HomeCA workspace is stored.
+  workspaceDir: /var/lib/homeca
+  # Bind address and port for `homeca serve`.
+  bindHost: "0.0.0.0"
+  containerPort: 8080
+
+  # API & Web UI mutation authentication (HOMECA_API_TOKEN).
+  # Recommended whenever exposing HomeCA beyond localhost.
+  auth:
+    # Inline API token; if set and existingSecret is empty, the chart creates a Secret.
+    apiToken: ""
+    # Name of an existing Secret containing the API token (preferred for GitOps).
+    existingSecret: ""
+    # Key within the Secret holding the API token.
+    existingSecretKey: api-token
+
+  # Optional CA private key passphrase file (HOMECA_PASSPHRASE_FILE).
+  # Provide an existing Secret to allow non-interactive signing with encrypted CA keys.
+  passphrase:
+    existingSecret: ""
+    existingSecretKey: passphrase
+    mountPath: /var/run/secrets/homeca
+
+service:
+  type: ClusterIP
+  port: 8080
+  # Optional nodePort when service.type is NodePort.
+  nodePort: null
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: homeca.home.arpa
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: homeca-tls
+  #    hosts:
+  #      - homeca.home.arpa
+
+persistence:
+  enabled: true
+  # Use an existing PersistentVolumeClaim instead of creating a new one.
+  existingClaim: ""
+  # StorageClass name ("-" disables dynamic provisioning; "" uses cluster default).
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+  labels: {}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+probes:
+  startup:
+    enabled: true
+    initialDelaySeconds: 2
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 12
+  liveness:
+    enabled: true
+    initialDelaySeconds: 5
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    enabled: true
+    initialDelaySeconds: 2
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+networkPolicy:
+  enabled: false
+  # Optional list of NetworkPolicyPeer rules restricting ingress to the HTTP port.
+  # When empty and networkPolicy.enabled is true, ingress to the HTTP port is allowed from any peer.
+  ingressFrom: []
+  # Allow outbound DNS queries (UDP/TCP 53).
+  allowDNS: true
+
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

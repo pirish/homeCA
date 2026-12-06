@@ -1,9 +1,15 @@
 .git/
+.github/
+.agents/
 .specify/
+charts/
 specs/
 tests/
 ca-workspace/
 export-*/
+README.md
+compose.yaml
+Dockerfile
 *.key
 *.key.pem
 *.csr

@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Automated Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run HomeCA test suite
+        run: ./tests/run-tests.sh
+
+  helm-lint:
+    name: Helm Chart Lint & Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint Helm chart
+        run: helm lint --strict charts/homeca
+
+      - name: Validate rendered manifests
+        run: |
+          set -euo pipefail
+          helm template homeca charts/homeca > /tmp/default.yaml
+          helm template homeca charts/homeca \
+            --set homeca.auth.apiToken=ci-token \
+            --set homeca.passphrase.existingSecret=ca-passphrase \
+            --set ingress.enabled=true \
+            --set ingress.className=nginx \
+            --set networkPolicy.enabled=true \
+            --set service.type=NodePort \
+            --set service.nodePort=30880 > /tmp/full.yaml
+          helm template homeca charts/homeca \
+            --set persistence.enabled=false \
+            --set homeca.auth.existingSecret=external-auth > /tmp/ephemeral.yaml
+
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -c '
+          import pathlib, yaml
+          for name in ("/tmp/default.yaml", "/tmp/full.yaml", "/tmp/ephemeral.yaml"):
+              docs = [d for d in yaml.safe_load_all(pathlib.Path(name).read_text()) if d is not None]
+              assert docs, f"No Kubernetes manifests rendered in {name}"
+              print(f"Validated {len(docs)} YAML documents in {name}")
+          '
+
+  docker-smoke-test:
+    name: Docker Build & Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: homeca:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test container (non-root & read-only rootfs)
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          trap 'docker rm -f homeca-ci >/dev/null 2>&1 || true; rm -rf "${WORK_DIR}"' EXIT
+          chmod 0777 "${WORK_DIR}"
+
+          docker run --rm --read-only --tmpfs /tmp -v "${WORK_DIR}:/var/lib/homeca" \
+            homeca:ci --non-interactive root init --cn "CI Root CA" --no-encrypt
+
+          docker run --rm --read-only --tmpfs /tmp -v "${WORK_DIR}:/var/lib/homeca" \
+            homeca:ci --non-interactive intermediate init --name "int-ci" --cn "CI Intermediate CA" --no-encrypt
+
+          docker run --rm --read-only --tmpfs /tmp -v "${WORK_DIR}:/var/lib/homeca" \
+            homeca:ci --non-interactive cert create \
+              --ca "int-ci" --name "app.home.arpa" --cn "app.home.arpa" \
+              --san "DNS:app.home.arpa" --full-chain --include-root --pkcs12 --pkcs12-pass ""
+
+          docker run -d --name homeca-ci --read-only --tmpfs /tmp \
+            -p 18080:8080 \
+            -e HOMECA_API_TOKEN="ci-smoke-token" \
+            -v "${WORK_DIR}:/var/lib/homeca" \
+            homeca:ci serve
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/api/v1/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          health_json="$(curl -fsS http://127.0.0.1:18080/api/v1/health)"
+          echo "Health response: ${health_json}"
+          echo "${health_json}" | jq -e '.status == "ok" and .initialized == true and .ca_count == 2 and .auth_required == true' >/dev/null

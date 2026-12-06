@@ -1,0 +1,22 @@
+apiVersion: v2
+name: homeca
+description: HomeCA Certificate Authority, Web Dashboard, Automation REST API, and Mobile Onboarding Server
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.24.0-0"
+home: https://github.com/pirish/homeCA
+sources:
+  - https://github.com/pirish/homeCA
+keywords:
+  - ca
+  - pki
+  - tls
+  - x509
+  - openssl
+  - certificates
+  - homelab
+  - cert-manager
+maintainers:
+  - name: pirish
+    url: https://github.com/pirish
