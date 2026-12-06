@@ -88,17 +88,17 @@ jobs:
       - name: Smoke test container (non-root & read-only rootfs)
         run: |
           set -euo pipefail
-          WORK_DIR="$(mktemp -d)"
-          trap 'docker rm -f homeca-ci >/dev/null 2>&1 || true; rm -rf "${WORK_DIR}"' EXIT
-          chmod 0777 "${WORK_DIR}"
+          VOL_NAME="homeca-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "${VOL_NAME}" >/dev/null
+          trap 'docker rm -f homeca-ci >/dev/null 2>&1 || true; docker volume rm -f "${VOL_NAME}" >/dev/null 2>&1 || true' EXIT
 
-          docker run --rm --read-only --tmpfs /tmp -v "${WORK_DIR}:/var/lib/homeca" \
+          docker run --rm --read-only --tmpfs /tmp -v "${VOL_NAME}:/var/lib/homeca" \
             homeca:ci --non-interactive root init --cn "CI Root CA" --no-encrypt
 
-          docker run --rm --read-only --tmpfs /tmp -v "${WORK_DIR}:/var/lib/homeca" \
+          docker run --rm --read-only --tmpfs /tmp -v "${VOL_NAME}:/var/lib/homeca" \
             homeca:ci --non-interactive intermediate init --name "int-ci" --cn "CI Intermediate CA" --no-encrypt
 
-          docker run --rm --read-only --tmpfs /tmp -v "${WORK_DIR}:/var/lib/homeca" \
+          docker run --rm --read-only --tmpfs /tmp -v "${VOL_NAME}:/var/lib/homeca" \
             homeca:ci --non-interactive cert create \
               --ca "int-ci" --name "app.home.arpa" --cn "app.home.arpa" \
               --san "DNS:app.home.arpa" --full-chain --include-root --pkcs12 --pkcs12-pass ""
@@ -106,7 +106,7 @@ jobs:
           docker run -d --name homeca-ci --read-only --tmpfs /tmp \
             -p 18080:8080 \
             -e HOMECA_API_TOKEN="ci-smoke-token" \
-            -v "${WORK_DIR}:/var/lib/homeca" \
+            -v "${VOL_NAME}:/var/lib/homeca" \
             homeca:ci serve
 
           for _ in $(seq 1 30); do
